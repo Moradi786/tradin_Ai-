@@ -1027,15 +1027,16 @@ async def v7_scan(symbol):
             return
         data = await v7_service.snapshot(symbol)
         data["updated"] = time.time()
+        log.info("V7 scan %s: %s", symbol, data["decision"]["status"])
         if len(_v7_cache) >= 100:
             _v7_cache.pop(next(iter(_v7_cache)))
         _v7_cache[symbol] = data
         # Shadow mode by default: no unvalidated live alerts.
         d = data["decision"]
-        if d["status"] == "READY" and os.getenv("V7_TELEGRAM", "0") == "1":
+        if d["status"] == "READY" and os.getenv("V7_TELEGRAM", "0") == "1" and os.getenv("V7_EXPERIMENTAL_ALERTS", "0") == "1":
             if can_send_cooldown("V7:"+symbol+":"+d["direction"], 3600):
                 await telegram(f"V7 EXPERIMENTAL {symbol} {d['direction']} | Entry {d['entry']:.6g} | SL {d['stop']:.6g} | TP {d['target']:.6g} | RR {d['rr']:.2f}")
-                await tracker.record_signal(d["direction"], symbol, d["direction"], d["entry"])
+                log.info("V7 experimental alert: %s %s", symbol, d["direction"])
 
 @app.get("/v7/data")
 async def v7_data():
