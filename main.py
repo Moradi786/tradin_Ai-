@@ -1,3 +1,4 @@
+import time
 """
 Crypto AI Signal Bot — main
 ===========================
@@ -514,6 +515,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
     """تحلیل یک نماد: early watch، سیگنال نهایی و weakening."""
     async with scan_semaphore:
         try:
+            if os.getenv("V7_ENABLED", "0") == "1":
+                try:
+                    await v7_scan(symbol)
+                except Exception as exc:
+                    log.warning("V7 scan failed: %s", exc)
             volume = await volume_analysis(symbol)
             if not volume:
                 return
@@ -1003,6 +1009,52 @@ async def health():
 
 # Render متغیر PORT را خودش تعیین می‌کند و اپ باید
 # روی 0.0.0.0 گوش بدهد (نه 127.0.0.1).
+
+
+# V7 read-only dashboard; no additional exchange calls unless explicitly enabled.
+import v7_service
+from fastapi.responses import HTMLResponse
+from fastapi import WebSocket, WebSocketDisconnect
+_v7_cache = {}
+_v7_lock = asyncio.Lock()
+
+async def v7_scan(symbol):
+    if os.getenv("V7_ENABLED", "0") != "1":
+        return
+    async with _v7_lock:
+        old = _v7_cache.get(symbol)
+        if old and time.time() - old["updated"] < 300:
+            return
+        data = await v7_service.snapshot(symbol)
+        data["updated"] = time.time()
+        if len(_v7_cache) >= 100:
+            _v7_cache.pop(next(iter(_v7_cache)))
+        _v7_cache[symbol] = data
+        # Shadow mode by default: no unvalidated live alerts.
+        d = data["decision"]
+        if d["status"] == "READY" and os.getenv("V7_TELEGRAM", "0") == "1":
+            if can_send_cooldown("V7:"+symbol+":"+d["direction"], 3600):
+                await telegram(f"V7 EXPERIMENTAL {symbol} {d['direction']} | Entry {d['entry']:.6g} | SL {d['stop']:.6g} | TP {d['target']:.6g} | RR {d['rr']:.2f}")
+                await tracker.record_signal(d["direction"], symbol, d["direction"], d["entry"])
+
+@app.get("/v7/data")
+async def v7_data():
+    return {"enabled": os.getenv("V7_ENABLED", "0") == "1", "symbols": list(_v7_cache.values())}
+
+@app.websocket("/v7/ws")
+async def v7_ws(ws: WebSocket):
+    await ws.accept()
+    try:
+        while True:
+            await ws.send_json(await v7_data())
+            await asyncio.sleep(10)
+    except (WebSocketDisconnect, RuntimeError):
+        return
+
+@app.get("/v7", response_class=HTMLResponse)
+async def v7_dashboard():
+    return """<!doctype html><html lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V7 PRO</title><style>body{background:#111827;color:#eee;font:16px system-ui;margin:16px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}article{background:#1f2937;padding:16px;border-radius:12px}table{width:100%;text-align:left}td{padding:7px;border-bottom:1px solid #374151}.UP{color:#34d399}.DOWN{color:#fb7185}@media(min-width:1000px){body{font-size:20px;margin:32px}}</style><h1>Liquidity V7 PRO</h1><p id="status">Connecting...</p><main id="cards"></main><script>const tasks=['ورود دقیق','تأیید ساختار','شکست جعلی','نقدینگی','روند اصلی','جهت کلی'];function render(d){document.querySelector('#status').textContent=d.enabled?'Experimental / shadow mode':'V7 disabled';const root=document.querySelector('#cards');root.replaceChildren();for(const s of d.symbols){const a=document.createElement('article');const h=document.createElement('h2');h.textContent=s.symbol;a.append(h);const t=document.createElement('table');let i=0;for(const [tf,v] of Object.entries(s.trends)){const r=t.insertRow();for(const x of [tasks[i++],tf,v]){const c=r.insertCell();c.textContent=x;c.className=x==='UP'||x==='DOWN'?x:''}}a.append(t);const p=document.createElement('p');p.textContent='BTC: '+JSON.stringify(s.relative_btc_pct)+' | '+JSON.stringify(s.decision)+' | '+new Date(s.updated*1000).toLocaleTimeString();a.append(p);root.append(a)}}async function refresh(){try{render(await (await fetch('/v7/data')).json())}catch(e){document.querySelector('#status').textContent='Connection lost'}}refresh();setInterval(refresh,15000);</script></html>"""
+
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8000"))
