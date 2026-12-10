@@ -77,7 +77,10 @@ async def run(source,selected):
                             if msg.data == "pong":
                                 continue
                             try:
-                                parse(source,json.loads(msg.data))
+                                payload=json.loads(msg.data)
+                                if payload.get("event")=="error" or payload.get("success") is False or "code" in payload:
+                                    log.warning("Market WS %s subscription error: %s",source,str(payload)[:300])
+                                parse(source,payload)
                             except (KeyError,ValueError,TypeError):
                                 continue
                         elif msg.type in (aiohttp.WSMsgType.ERROR,aiohttp.WSMsgType.CLOSED):
@@ -85,7 +88,7 @@ async def run(source,selected):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("Market WS %s disconnected: %s",source,type(exc).__name__)
+                log.warning("Market WS %s disconnected: %s status=%s",source,type(exc).__name__,getattr(exc,"status",None))
             await asyncio.sleep(delay)
             delay=min(delay*2,300)
 
