@@ -62,5 +62,5 @@ async def snapshot(symbol):
         result["decision"]={"status":"TREND CONFLICT"}
         return result
     targets=[x["price"] for x in structure["1h"]["levels"] if x["side"]==("BSL" if side=="LONG" else "SSL")]
-    result["decision"]=dict(risk_check(side,event["entry_reference"],event["stop_reference"],targets),direction=side)
+    result["decision"]=dict(risk_check(side,event["entry_reference"],event["stop_reference"],targets),direction=side,setup_ms=int(r[-1][0]))
     return result
