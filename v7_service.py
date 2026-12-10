@@ -1,4 +1,4 @@
-import asyncio
+import math
 import time
 import core
 from liquidity_v7 import analyze
@@ -16,10 +16,12 @@ def trend(rows):
     return "UP" if a>b else "DOWN" if a<b else "FLAT"
 
 def risk_check(direction, entry, stop, targets, min_rr=2, max_stop=.02):
+    if direction not in ("LONG","SHORT") or not all(math.isfinite(x) for x in (entry,stop,min_rr,max_stop)):
+        return {"status":"INVALID DATA"}
     sign=1 if direction=="LONG" else -1
     risk=sign*(entry-stop)
     if entry<=0 or risk<=0 or risk/entry>max_stop: return {"status":"STOP DISTANCE"}
-    valid=[t for t in targets if sign*(t-entry)>0]
+    valid=[t for t in targets if math.isfinite(t) and sign*(t-entry)>0]
     if not valid: return {"status":"NO TARGET"}
     target=min(valid,key=lambda t:abs(t-entry))
     rr=abs(target-entry)/risk
@@ -27,7 +29,7 @@ def risk_check(direction, entry, stop, targets, min_rr=2, max_stop=.02):
 
 async def snapshot(symbol):
     async def get(sym,tf):
-        return closed(await core.klines(sym,tf,100),FRAMES[tf])
+        return closed(await core.klines(sym,tf,100) or [],FRAMES[tf])
     rows={}
     for tf in FRAMES:
         rows[tf]=await get(symbol,tf)
@@ -44,11 +46,17 @@ async def snapshot(symbol):
     structure={tf:analyze(rows[tf]) for tf in ("1m","5m","15m","1h")}
     result={"symbol":symbol,"trends":trends,"relative_btc_pct":relative,"btc_trend":trend(btc["1h"]),"structure":structure,"decision":{"status":"WAIT"}}
     r=rows["5m"]
-    if not r: return result
+    if any(len(rows[tf]) < 50 or time.time() - (float(rows[tf][-1][0])/1000 + FRAMES[tf]) > 2*FRAMES[tf] for tf in FRAMES):
+        result["decision"]={"status":"STALE OR MISSING DATA"}
+        return result
     events=structure["5m"]["events"]
     event=next((e for e in reversed(events) if e["type"]=="RETEST" and e["bar"]==len(r)-1),None)
     if not event: return result
     side=event["direction"]
+    sweep=next((e for e in reversed(structure["15m"]["events"]) if e["type"]=="SWEEP" and e["direction"]==side),None)
+    if sweep is None or float(rows["15m"][sweep["bar"]][0])+900000 > float(r[-1][0])+300000 or float(r[-1][0])+300000-(float(rows["15m"][sweep["bar"]][0])+900000)>3600000:
+        result["decision"]={"status":"NO RECENT 15M SWEEP"}
+        return result
     expected="UP" if side=="LONG" else "DOWN"
     if any(trends[t]!=expected for t in ("1d","4h","5m","1m")):
         result["decision"]={"status":"TREND CONFLICT"}
