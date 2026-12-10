@@ -843,6 +843,7 @@ async def scan() -> None:
     # ------------------------------
     try:
         await tracker.check_pending()
+        await v7_tracker.check_pending()
     except Exception as e:
         log.warning("TRACKER error: %s", e)
 
@@ -873,6 +874,7 @@ async def lifespan(app_instance: FastAPI):
 
     await startup_diagnostics()
     await tracker.init_db()
+    await v7_tracker.init()
 
     scanner_task = asyncio.create_task(scanner_loop())
     log.info("Scanner task started.")
@@ -1013,6 +1015,7 @@ async def health():
 
 # V7 read-only dashboard; no additional exchange calls unless explicitly enabled.
 import v7_service
+import v7_tracker
 from fastapi.responses import HTMLResponse
 from fastapi import WebSocket, WebSocketDisconnect
 _v7_cache = {}
@@ -1033,10 +1036,16 @@ async def v7_scan(symbol):
         _v7_cache[symbol] = data
         # Shadow mode by default: no unvalidated live alerts.
         d = data["decision"]
+        if d["status"] == "READY":
+            await v7_tracker.record(symbol, d)
         if d["status"] == "READY" and os.getenv("V7_TELEGRAM", "0") == "1" and os.getenv("V7_EXPERIMENTAL_ALERTS", "0") == "1":
             if can_send_cooldown("V7:"+symbol+":"+d["direction"], 3600):
                 await telegram(f"V7 EXPERIMENTAL {symbol} {d['direction']} | Entry {d['entry']:.6g} | SL {d['stop']:.6g} | TP {d['target']:.6g} | RR {d['rr']:.2f}")
                 log.info("V7 experimental alert: %s %s", symbol, d["direction"])
+
+@app.get("/v7/stats")
+async def v7_stats():
+    return {"paper": True, "results": await v7_tracker.stats()}
 
 @app.get("/v7/data")
 async def v7_data():
