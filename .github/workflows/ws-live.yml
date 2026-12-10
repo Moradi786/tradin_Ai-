@@ -16,7 +16,8 @@ jobs:
       - run: pip install -r requirements.txt
       - run: |
           python - <<'PY'
-          import asyncio
+          import asyncio, logging
+          logging.basicConfig(level=logging.INFO)
           import market_ws as ws
           async def main():
               await ws.configure(["BTCUSDT"])
