@@ -35,6 +35,21 @@ async def snapshot(symbol):
             cached=market_ws.read(sym,tf,100)
             if cached is not None:
                 return cached
+            # Seed from a known venue only; never label generic fallback as Binance.
+            sources=[]
+            if not core.binance_blocked():
+                sources.append(("binance",lambda:core.http_get(f"{core.BINANCE}/fapi/v1/klines",{"symbol":sym,"interval":tf,"limit":101})))
+            sources.extend([("bybit",lambda:core.bybit_klines(sym,tf,101)),("okx",lambda:core.okx_klines(sym,tf,101))])
+            for source,fetch in sources:
+                raw=await fetch()
+                if not isinstance(raw,list):
+                    continue
+                for row in closed(raw,FRAMES[tf]):
+                    market_ws.ingest(source,sym,tf,row)
+                cached=market_ws.read(sym,tf,100)
+                if cached is not None:
+                    return cached
+            return []
         return closed(await core.klines(sym,tf,100) or [],FRAMES[tf])
     rows={}
     for tf in FRAMES:
