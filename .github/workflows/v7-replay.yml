@@ -1,0 +1,21 @@
+name: V7 historical replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [v7-market-websocket]
+    paths: [run_v7_replay.py, .github/workflows/v7-replay.yml]
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python run_v7_replay.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v7-replay-results
+          path: v7_replay_results.json
