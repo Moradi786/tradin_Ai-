@@ -1,4 +1,6 @@
 import math
+import os
+import market_ws
 import time
 import core
 from liquidity_v7 import analyze
@@ -29,6 +31,10 @@ def risk_check(direction, entry, stop, targets, min_rr=2, max_stop=.02):
 
 async def snapshot(symbol):
     async def get(sym,tf):
+        if os.getenv("MARKET_WS_ENABLED","0") == "1":
+            cached=market_ws.read(sym,tf,100)
+            if cached is not None:
+                return cached
         return closed(await core.klines(sym,tf,100) or [],FRAMES[tf])
     rows={}
     for tf in FRAMES:
