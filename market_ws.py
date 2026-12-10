@@ -29,7 +29,7 @@ def read(symbol,tf,limit,now=None):
     step=FRAMES[tf]*1000
     # Return only contiguous, closed history ending at the latest completed candle.
     end=int(now*1000//step)*step-step
-    for source in ("binance","bybit"):
+    for source in ("binance","bybit","okx"):
         bucket=cache.get((source,symbol,tf),{})
         stamps=[end-i*step for i in range(limit-1,-1,-1)]
         if all(t in bucket for t in stamps):
@@ -41,6 +41,14 @@ def parse(source,msg):
         k=msg.get("data",msg).get("k",{})
         if k.get("x"):
             ingest(source,k["s"],k["i"],[k["t"],k["o"],k["h"],k["l"],k["c"],k["v"],k["T"],k["q"],k["n"],k["V"],k["Q"],"0"])
+    elif source=="okx":
+        arg=msg.get("arg",{})
+        channel=arg.get("channel","")
+        tf={"candle1m":"1m","candle5m":"5m","candle15m":"15m","candle1H":"1h","candle4H":"4h","candle1Dutc":"1d"}.get(channel)
+        symbol=arg.get("instId","").replace("-USDT-SWAP","USDT")
+        for k in msg.get("data",[]):
+            if tf and len(k)>=9 and k[8]=="1":
+                ingest(source,symbol,tf,[k[0],k[1],k[2],k[3],k[4],k[6],0,k[7],0,0,0,0])
     elif msg.get("topic","").startswith("kline."):
         _,interval,symbol=msg["topic"].split(".")
         tf=next((k for k,v in BYBIT.items() if v==interval),None)
@@ -50,12 +58,14 @@ def parse(source,msg):
 
 async def run(source,selected):
     delay=5
-    url="wss://fstream.binance.com/ws" if source=="binance" else "wss://stream.bybit.com/v5/public/linear"
+    url="wss://fstream.binance.com/ws" if source=="binance" else ("wss://stream.bybit.com/v5/public/linear" if source=="bybit" else "wss://ws.okx.com:8443/ws/v5/business")
     async with aiohttp.ClientSession() as session:
         while True:
             try:
                 async with session.ws_connect(url,heartbeat=20,receive_timeout=90) as ws:
                     topics=[f"{s.lower()}@kline_{tf}" if source=="binance" else f"kline.{BYBIT[tf]}.{s}" for s in selected for tf in FRAMES]
+                    if source=="okx":
+                        topics=[{"channel":"candle"+({"1h":"1H","4h":"4H","1d":"1Dutc"}.get(tf,tf)),"instId":s[:-4]+"-USDT-SWAP"} for s in selected if s.endswith("USDT") for tf in FRAMES]
                     for i in range(0,len(topics),10):
                         args=topics[i:i+10]
                         await ws.send_json({"method":"SUBSCRIBE","params":args,"id":i+1} if source=="binance" else {"op":"subscribe","args":args})
