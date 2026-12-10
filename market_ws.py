@@ -74,6 +74,8 @@ async def run(source,selected):
                     delay=5
                     async for msg in ws:
                         if msg.type==aiohttp.WSMsgType.TEXT:
+                            if msg.data == "pong":
+                                continue
                             try:
                                 parse(source,json.loads(msg.data))
                             except (KeyError,ValueError,TypeError):
@@ -97,7 +99,8 @@ async def stop():
 
 async def configure(selected):
     global symbols
-    selected=tuple(sorted(set(selected)))[:51]
+    selected=tuple(sorted(set(selected) - {"BTCUSDT"}))[:50]
+    selected=("BTCUSDT",)+selected
     if selected==symbols:
         return
     await stop()
