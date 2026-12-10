@@ -825,6 +825,8 @@ async def scan() -> None:
     candidates = candidates[:MAX_SYMBOLS]
 
     log.info("Candidates: %d", len(candidates))
+    if os.getenv("MARKET_WS_ENABLED","0") == "1":
+        await market_ws.configure(["BTCUSDT"] + [x[0] for x in candidates[:50]])
 
     # ------------------------------
     # COIN SCAN (همزمان با محدودیت)
@@ -889,6 +891,7 @@ async def lifespan(app_instance: FastAPI):
         telemenu_task.cancel()
         await asyncio.gather(scanner_task, telemenu_task,
                              return_exceptions=True)
+        await market_ws.stop()
         if core.http_session and not core.http_session.closed:
             await core.http_session.close()
 
@@ -1014,6 +1017,7 @@ async def health():
 
 
 # V7 read-only dashboard; no additional exchange calls unless explicitly enabled.
+import market_ws
 import v7_service
 import v7_tracker
 from fastapi.responses import HTMLResponse
