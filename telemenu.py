@@ -24,6 +24,7 @@ from typing import Optional
 
 import core
 import tracker
+import v7_tracker
 from core import http_get, http_post, log
 
 # ============================================================
@@ -47,6 +48,7 @@ MENU_BUTTONS = {
         ],
         [
             {"text": "📖 راهنمای معیارها", "callback_data": "metrics"},
+            {"text": "📊 آمار آزمایشی V7", "callback_data": "v7_stats"},
         ],
     ]
 }
@@ -304,6 +306,18 @@ async def _handle_callback(query: dict) -> None:
         await _send(chat_id, recent_text(rows), MENU_BUTTONS)
     elif action == "help":
         await _send(chat_id, help_text(), MENU_BUTTONS)
+    elif action == "v7_stats":
+        rows = await v7_tracker.stats()
+        lines = ["<b>📊 عملکرد آزمایشی V7 — تمام دوره</b>"]
+        if rows is None:
+            lines.append("دیتابیس در دسترس نیست.")
+        elif not rows:
+            lines.append("هنوز فرصتی ثبت نشده است.")
+        else:
+            for status, count, mean in rows:
+                lines.append(f"{status}: {count}" + (f" | میانگین R: {float(mean):.2f}" if mean is not None else ""))
+        lines.append("نتایج فرضی پس از هزینه؛ نه معاملات واقعی.")
+        await _send(chat_id, "\n".join(lines), MENU_BUTTONS)
     elif action == "metrics":
         await _send(chat_id, metrics_text(), MENU_BUTTONS)
     else:
