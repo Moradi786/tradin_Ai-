@@ -1,0 +1,21 @@
+name: V8.3 research
+on:
+  push:
+    branches: [v83-research]
+    paths: ['research_v83.py', 'run_v83.py', '.github/workflows/v83-research.yml', 'tests/test_research_v83.py']
+  workflow_dispatch:
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_research_v83.py
+      - run: python run_v83.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v83-results
+          path: v83_results.json
