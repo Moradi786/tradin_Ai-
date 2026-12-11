@@ -1,0 +1,28 @@
+name: V9.3 volume CVD confirmation research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v93-research]
+    paths: ['research_v93.py', 'tests/test_research_v93.py', '.github/workflows/v93-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_research_v93.py
+      - run: python research_v93.py ${{ matrix.symbol }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v93-${{ matrix.symbol }}
+          path: v93-${{ matrix.symbol }}.json
