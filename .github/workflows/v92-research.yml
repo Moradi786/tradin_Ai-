@@ -1,0 +1,29 @@
+name: V9.2 structure entry research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v92-research]
+    paths: ['research_v92.py', '.github/workflows/v92-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q research_v92.py
+      - run: python -m unittest discover -s tests -p test_research_v91.py
+      - run: python research_v92.py ${{ matrix.symbol }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v92-${{ matrix.symbol }}
+          path: v92-${{ matrix.symbol }}.json
