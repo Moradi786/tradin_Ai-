@@ -26,6 +26,7 @@ def signals(rows):
         end=b[0]+300
         while pi<len(ps) and ps[pi][0]<=i:
             known.append(ps[pi]); pi+=1
+        known=[x for x in known if i-x[1]<=24]
         while q<len(fifteen) and fifteen[q][0]+900<=end:
             f=fifteen[q]; q+=1
             h=bisect_right(ht,f[0]); k=bisect_right(ft,f[0])
@@ -45,7 +46,7 @@ def signals(rows):
             side,key,stop,start,broken,aligned=active
             if i-start>24 or (i>start and (b[2]>=stop if side==-1 else b[3]<=stop)):
                 active=None; continue
-            if broken is None and i>start and side*(b[4]-key)>0:
+            if broken is None and i>start and side*(five[i-1][4]-key)<=0 and side*(b[4]-key)>0:
                 yield end,side,stop,"B",aligned
                 active=(side,key,stop,start,i,aligned)
                 # D: first subsequent minute reclaim of broken level with local stop.
