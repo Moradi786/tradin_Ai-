@@ -1,0 +1,23 @@
+name: V8.4 adaptive research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v84-research]
+    paths: ['research_v84.py', 'tests/test_research_v84.py', '.github/workflows/v84-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_research_v84.py
+      - run: python research_v84.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v84-results
+          path: v84_results.json
