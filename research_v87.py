@@ -52,7 +52,7 @@ def main(symbol):
                                 trades=replay(rows,ev,funding,rr,hours,start,end)
                                 config=dict(symbol=symbol,version=version,mode=mode,aligned=aligned,side=side,rr=rr,hours=hours,period=period)
                                 report.append(dict(**config,metrics=summarize(trades)))
-                                detail.extend(dict(**config,**t) for t in trades)
+                                detail.extend({**config,**t} for t in trades)
     with open(f"v87-{symbol}.json","w") as f: json.dump({"exploratory_only":True,"results":report},f)
     with open(f"v87-trades-{symbol}.jsonl","w") as f:
         for t in detail: f.write(json.dumps(t)+"\n")
