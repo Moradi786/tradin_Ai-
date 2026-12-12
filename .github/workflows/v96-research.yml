@@ -1,0 +1,47 @@
+name: V9.6 robust strategy validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [v96-research]
+    paths: ['research_v96.py', 'structure_v96.py', 'validate_v96.py', '.github/workflows/v96-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        version: [legacy, revised]
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q research_v96.py structure_v96.py validate_v96.py
+      - run: python -m unittest discover -s tests -p test_research_v95.py
+      - run: python research_v96.py ${{ matrix.symbol }} ${{ matrix.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v96-${{ matrix.version }}-${{ matrix.symbol }}
+          path: v96-${{ matrix.version }}-${{ matrix.symbol }}.json
+  validation:
+    needs: research
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v96-*
+          path: reports
+      - run: python validate_v96.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-v96
+          path: validation-v96.json
