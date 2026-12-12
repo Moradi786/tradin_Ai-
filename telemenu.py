@@ -1,3 +1,4 @@
+import v99_shadow
 """
 منوی کمکی تلگرام (/menu)
 ========================
@@ -47,6 +48,7 @@ MENU_BUTTONS = {
         ],
         [
             {"text": "📖 راهنمای معیارها", "callback_data": "metrics"},
+            {"text": "V9.9 Paper", "callback_data": "v99_stats"},
         ],
     ]
 }
@@ -291,7 +293,10 @@ async def _handle_callback(query: dict) -> None:
     action = query.get("data", "")
     now = time.time()
 
-    if action == "stats_24h":
+    if action == "v99_stats":
+        rows = await v99_shadow.stats()
+        await _send(chat_id, "V9.9 PAPER\n" + ("\n".join(str(x) for x in rows) if rows else "No results"), MENU_BUTTONS)
+    elif action == "stats_24h":
         stats, pending = await tracker.get_stats(now - 24 * 3600)
         await _send(chat_id, stats_text("📊 آمار ۲۴ ساعت گذشته",
                                         stats, pending), MENU_BUTTONS)
