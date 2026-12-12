@@ -1,0 +1,29 @@
+name: V9.7 precision entry research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v97-research]
+    paths: ['research_v97.py', '.github/workflows/v97-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q research_v97.py
+      - run: python -m unittest discover -s tests -p test_research_v97.py
+      - run: python research_v97.py ${{ matrix.symbol }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v97-${{ matrix.symbol }}
+          path: v97-${{ matrix.version }}-${{ matrix.symbol }}.json
