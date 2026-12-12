@@ -26,5 +26,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: v97-${{ matrix.symbol }}
-          path: v97-${{ matrix.version }}-${{ matrix.symbol }}.json
+          path: v97-${{ matrix.symbol }}.json
           if-no-files-found: error
