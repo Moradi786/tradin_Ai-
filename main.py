@@ -518,9 +518,13 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if os.getenv("V7_ENABLED", "0") == "1":
                 try:
                     await v7_scan(symbol)
-                    await v99_shadow.scan(symbol)
                 except Exception as exc:
                     log.warning("V7 scan failed: %s", exc)
+            if os.getenv("V99_ENABLED", "0") == "1":
+                try:
+                    await v99_shadow.scan(symbol)
+                except Exception as exc:
+                    log.warning("V99 scan failed: %s", exc)
             volume = await volume_analysis(symbol)
             if not volume:
                 return
