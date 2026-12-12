@@ -85,9 +85,9 @@ async def scan(symbol):
     async with _lock:
         old=_cache.get(symbol)
         if old is None: old=await asyncio.to_thread(load_cache,symbol)
-        if old and old[-1][0]+60==end: return
         start=end-300*3600
-        if old and start<=old[-1][0]+60<=end:
+        if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
+        if old and old[0][0]<=start and start<=old[-1][0]+60<=end:
             new=await history(symbol,old[-1][0]+60,end,max_pages=2)
             if new is None: return
             data=[x for x in old+new if x[0]>=start]
