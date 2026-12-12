@@ -1,0 +1,28 @@
+name: V9.4 market regime liquidity research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v94-research]
+    paths: ['research_v94.py', 'tests/test_research_v94.py', '.github/workflows/v94-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_research_v94.py
+      - run: python research_v94.py ${{ matrix.symbol }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v94-${{ matrix.symbol }}
+          path: v94-*${{ matrix.symbol }}.*
