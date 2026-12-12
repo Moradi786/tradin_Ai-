@@ -27,3 +27,4 @@ jobs:
         with:
           name: v97-${{ matrix.symbol }}
           path: v97-${{ matrix.version }}-${{ matrix.symbol }}.json
+          if-no-files-found: error
