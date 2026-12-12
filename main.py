@@ -518,6 +518,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if os.getenv("V7_ENABLED", "0") == "1":
                 try:
                     await v7_scan(symbol)
+                    await v99_shadow.scan(symbol)
                 except Exception as exc:
                     log.warning("V7 scan failed: %s", exc)
             volume = await volume_analysis(symbol)
@@ -844,6 +845,7 @@ async def scan() -> None:
     try:
         await tracker.check_pending()
         await v7_tracker.check_pending()
+        await v99_shadow.check_pending()
     except Exception as e:
         log.warning("TRACKER error: %s", e)
 
@@ -875,6 +877,7 @@ async def lifespan(app_instance: FastAPI):
     await startup_diagnostics()
     await tracker.init_db()
     await v7_tracker.init()
+    await v99_shadow.init()
 
     scanner_task = asyncio.create_task(scanner_loop())
     log.info("Scanner task started.")
@@ -1016,6 +1019,7 @@ async def health():
 # V7 read-only dashboard; no additional exchange calls unless explicitly enabled.
 import v7_service
 import v7_tracker
+import v99_shadow
 from fastapi.responses import HTMLResponse
 from fastapi import WebSocket, WebSocketDisconnect
 _v7_cache = {}
