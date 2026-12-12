@@ -87,7 +87,7 @@ async def scan(symbol):
         if old is None: old=await asyncio.to_thread(load_cache,symbol)
         start=end-300*3600
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
-        if old and old[0][0]<=start and start<=old[-1][0]+60<=end:
+        if old and old[0][0]<=start and start<old[-1][0]+60<=end:
             new=await history(symbol,old[-1][0]+60,end,max_pages=2)
             if new is None: return
             data=[x for x in old+new if x[0]>=start]
@@ -99,6 +99,8 @@ async def scan(symbol):
         if len(data)!=18000 or data[-1][0]+60!=end: return
         if time.time()-end>300: return
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
+            pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
+            if pending is None or not pending or int(pending[0][0])>0: continue
             await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,int(time.time()),ref,stop])
 
 def evaluate(rows,stop,funding,cost=.003):
@@ -129,7 +131,7 @@ async def check_pending():
     for symbol,m,t,observed,stop in pending or []:
         start=(int(observed)//60+1)*60; end=start+72*3600
         rows=await history(symbol,start,end)
-        if not rows: continue
+        if not rows or len(rows)!=4320: continue
         rates=await paced_get(f"{core.BINANCE}/fapi/v1/fundingRate",{"symbol":symbol,"startTime":start*1000,"endTime":end*1000-1,"limit":1000})
         if not isinstance(rates,list) or not rates: continue
         funding={int(x["fundingTime"])//60000*60:float(x["fundingRate"]) for x in rates}
