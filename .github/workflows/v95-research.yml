@@ -1,0 +1,45 @@
+name: V9.5 strategy validation and portfolio
+on:
+  workflow_dispatch:
+  push:
+    branches: [v95-research]
+    paths: ['research_v95.py', 'portfolio_v95.py', 'tests/test_research_v95.py', '.github/workflows/v95-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTCUSDT, ETHUSDT, SOLUSDT, BCHUSDT, BNBUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LINKUSDT, LTCUSDT, AVAXUSDT, DOTUSDT, TRXUSDT, ATOMUSDT, ETCUSDT, NEARUSDT, FILUSDT, APTUSDT, OPUSDT, ARBUSDT]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_research_v95.py
+      - run: python research_v95.py ${{ matrix.symbol }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v95-${{ matrix.symbol }}
+          path: v95-${{ matrix.symbol }}.json
+  portfolio:
+    needs: research
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v95-*
+          path: reports
+      - run: python portfolio_v95.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-v95
+          path: portfolio-v95.json
