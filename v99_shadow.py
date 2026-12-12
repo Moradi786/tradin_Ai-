@@ -1,5 +1,5 @@
 """Shadow only. No Telegram signals or orders."""
-import os,time,math
+import os,time,math,asyncio
 from bisect import bisect_right
 import core,tracker
 from v99_structure import aggregate,pivots,candidates
@@ -11,7 +11,7 @@ async def init():
     if os.getenv("V99_ENABLED","0")!="1" or not tracker.TRACKING_ENABLED: return
     _ready=await tracker._execute("""CREATE TABLE IF NOT EXISTS v99_setups (
     symbol TEXT, model TEXT, setup_time INTEGER, observed INTEGER, reference REAL,
-    stop REAL, result TEXT, entry REAL, net_r REAL, stage INTEGER,
+    stop REAL, result TEXT, entry REAL, net_r REAL, stage INTEGER, funding_r REAL, cost_r REAL, target1 REAL, target2 REAL, target3 REAL,
     PRIMARY KEY(symbol,model,setup_time))""") is not None
 
 def detect(rows,flow):
@@ -33,11 +33,77 @@ def detect(rows,flow):
     if max(b[2] for b in recent)>max(b[2] for b in old) and c<a: models.append("G")
     return [(m,t,bars[-1][4],stop) for m in models]
 
+_cache={}
+_lock=asyncio.Lock()
+async def history(symbol,start,end):
+    out=[]
+    while start<end:
+        if core.binance_blocked(): return None
+        data=await core.http_get(f"{core.BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start*1000,"endTime":end*1000-1,"limit":1000})
+        if not isinstance(data,list) or not data: return None
+        for r in data:
+            t=int(r[0])//1000
+            if t!=start or t>=end: return None
+            o,h,l,c=map(float,r[1:5]); q,b= float(r[7]),float(r[10])
+            if not all(math.isfinite(x) for x in (o,h,l,c,q,b)) or not 0<l<=min(o,c)<=max(o,c)<=h or not 0<=b<=q: return None
+            out.append((t,o,h,l,c,q,2*b-q)); start+=60
+        await asyncio.sleep(.25)
+    return out
+
 async def scan(symbol):
-    # Explicitly Binance futures only: fallback candles lack verified taker data.
     if not _ready or symbol.removesuffix("USDT") not in SYMBOLS or core.binance_blocked(): return
-    # 300 hours warmup, paginated; intentionally not scheduled until cache exists.
-    return
+    end=int(time.time()//3600)*3600
+    if time.time()-end>300: return
+    async with _lock:
+        old=_cache.get(symbol,[])
+        if old and old[-1][0]+60==end: return
+        start=end-300*3600
+        if old and old[-1][0]+60>=start:
+            new=await history(symbol,old[-1][0]+60,end)
+            if new is None: return
+            data=[x for x in old+new if x[0]>=start]
+        else:
+            data=await history(symbol,start,end)
+        if not data or len(data)!=18000: return
+        _cache[symbol]=data
+        for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
+            await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,int(time.time()),ref,stop])
+
+def evaluate(rows,stop,funding,cost=.003):
+    entry=rows[0][1]; risk=stop-entry
+    if risk<=0 or cost*entry/risk>.5: return ("SKIPPED",entry,None,0,None,None,None,None,None)
+    targets=[entry-r*risk for r in (2,3,5)]
+    if min(targets)<=0: return ("SKIPPED",entry,None,0,None,None,None,None,None)
+    remaining=1.; gross=fees=fund=0.; stage=0
+    def close(price,size):
+        nonlocal remaining,gross,fees
+        remaining-=size; gross+=size*(entry-price)/risk
+        fees+=size*cost*(entry+price)/(2*risk)
+    for i,(t,o,h,l,c,*_) in enumerate(rows):
+        if i and t in funding: fund-=remaining*funding[t]*o/risk
+        if h>=stop:
+            close(max(o,stop),remaining); reason="SL"; break
+        while stage<3 and l<=targets[stage]:
+            close(targets[stage],(.5,.25,.25)[stage]); stage+=1
+            if stage==1: stop=entry
+        if stage==3: reason="TP"; break
+    else:
+        close(rows[-1][4],remaining); reason="TIMEOUT"
+    return (reason,entry,gross-fees-fund,stage,fund,fees,*targets)
+
+async def check_pending():
+    if not _ready or core.binance_blocked(): return
+    pending=await tracker._execute("SELECT symbol,model,setup_time,observed,stop FROM v99_setups WHERE result IS NULL AND observed<? ORDER BY observed LIMIT 4",[int(time.time())-72*3600-120])
+    for symbol,m,t,observed,stop in pending or []:
+        start=(int(observed)//60+1)*60; end=start+72*3600
+        rows=await history(symbol,start,end)
+        if not rows: continue
+        rates=await core.http_get(f"{core.BINANCE}/fapi/v1/fundingRate",{"symbol":symbol,"startTime":start*1000,"endTime":end*1000-1,"limit":1000})
+        if not isinstance(rates,list) or not rates: continue
+        funding={int(x["fundingTime"])//60000*60:float(x["fundingRate"]) for x in rates}
+        if not all(math.isfinite(v) for v in funding.values()): continue
+        outcome=evaluate(rows,float(stop),funding)
+        await tracker._execute("UPDATE v99_setups SET result=?,entry=?,net_r=?,stage=?,funding_r=?,cost_r=?,target1=?,target2=?,target3=? WHERE symbol=? AND model=? AND setup_time=? AND result IS NULL",[*outcome,symbol,m,t])
 
 async def stats():
     if not _ready: return None
