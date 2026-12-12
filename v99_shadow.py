@@ -1,5 +1,6 @@
 """Shadow only. No Telegram signals or orders."""
-import os,time,math,asyncio
+import os,time,math,asyncio,json,gzip
+from pathlib import Path
 from bisect import bisect_right
 import core,tracker
 from v99_structure import aggregate,pivots,candidates
@@ -34,12 +35,40 @@ def detect(rows,flow):
     return [(m,t,bars[-1][4],stop) for m in models]
 
 _cache={}
-_lock=asyncio.Lock()
-async def history(symbol,start,end):
-    out=[]
-    while start<end:
+_cache_dir=Path(os.getenv("V99_CACHE_DIR","./v99-cache"))
+def load_cache(symbol):
+    try:
+        with gzip.open(_cache_dir/(symbol+".json.gz"),"rt") as f: rows=json.load(f)
+        if len(rows)>18000 or any(len(x)!=7 or not all(math.isfinite(v) for v in x) for x in rows): return []
+        if any(b[0]-a[0]!=60 for a,b in zip(rows,rows[1:])): return []
+        return rows
+    except (OSError,ValueError,TypeError): return []
+
+def save_cache(symbol,rows):
+    _cache_dir.mkdir(parents=True,exist_ok=True)
+    path=_cache_dir/(symbol+".json.gz")
+    tmp=path.with_suffix(".tmp")
+    with gzip.open(tmp,"wt") as f: json.dump(rows,f,separators=(",",":"))
+    os.replace(tmp,path)
+
+_next_request=0.
+_request_lock=asyncio.Lock()
+async def paced_get(url,params):
+    global _next_request
+    async with _request_lock:
+        await asyncio.sleep(max(0,_next_request-time.monotonic()))
         if core.binance_blocked(): return None
-        data=await core.http_get(f"{core.BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start*1000,"endTime":end*1000-1,"limit":1000})
+        _next_request=time.monotonic()+2
+        return await core.http_get(url,params)
+_lock=asyncio.Lock()
+async def history(symbol,start,end,max_pages=None):
+    out=[]
+    pages=0
+    while start<end:
+        if max_pages is not None and pages>=max_pages: break
+        pages+=1
+        if core.binance_blocked(): return None
+        data=await paced_get(f"{core.BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start*1000,"endTime":end*1000-1,"limit":1000})
         if not isinstance(data,list) or not data: return None
         for r in data:
             t=int(r[0])//1000
@@ -53,19 +82,22 @@ async def history(symbol,start,end):
 async def scan(symbol):
     if not _ready or symbol.removesuffix("USDT") not in SYMBOLS or core.binance_blocked(): return
     end=int(time.time()//3600)*3600
-    if time.time()-end>300: return
     async with _lock:
-        old=_cache.get(symbol,[])
+        old=_cache.get(symbol)
+        if old is None: old=await asyncio.to_thread(load_cache,symbol)
         if old and old[-1][0]+60==end: return
         start=end-300*3600
-        if old and old[-1][0]+60>=start:
-            new=await history(symbol,old[-1][0]+60,end)
+        if old and start<=old[-1][0]+60<=end:
+            new=await history(symbol,old[-1][0]+60,end,max_pages=2)
             if new is None: return
             data=[x for x in old+new if x[0]>=start]
         else:
-            data=await history(symbol,start,end)
-        if not data or len(data)!=18000: return
+            data=await history(symbol,start,end,max_pages=2)
+        if not data: return
         _cache[symbol]=data
+        await asyncio.to_thread(save_cache,symbol,data)
+        if len(data)!=18000 or data[-1][0]+60!=end: return
+        if time.time()-end>300: return
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,int(time.time()),ref,stop])
 
@@ -98,7 +130,7 @@ async def check_pending():
         start=(int(observed)//60+1)*60; end=start+72*3600
         rows=await history(symbol,start,end)
         if not rows: continue
-        rates=await core.http_get(f"{core.BINANCE}/fapi/v1/fundingRate",{"symbol":symbol,"startTime":start*1000,"endTime":end*1000-1,"limit":1000})
+        rates=await paced_get(f"{core.BINANCE}/fapi/v1/fundingRate",{"symbol":symbol,"startTime":start*1000,"endTime":end*1000-1,"limit":1000})
         if not isinstance(rates,list) or not rates: continue
         funding={int(x["fundingTime"])//60000*60:float(x["fundingRate"]) for x in rates}
         if not all(math.isfinite(v) for v in funding.values()): continue
