@@ -1,3 +1,4 @@
+from collections import defaultdict
 from bisect import bisect_left,bisect_right
 def aggregate(rows, seconds):
     groups=defaultdict(list)
