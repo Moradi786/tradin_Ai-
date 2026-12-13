@@ -874,6 +874,7 @@ async def lifespan(app_instance: FastAPI):
     global scanner_task, telemenu_task
 
     await startup_diagnostics()
+    api_probe_task = asyncio.create_task(api_market_probe())
     await tracker.init_db()
     await v7_tracker.init()
     await v99_shadow.init()
@@ -888,10 +889,11 @@ async def lifespan(app_instance: FastAPI):
     try:
         yield
     finally:
+        api_probe_task.cancel()
         v99_task.cancel()
         scanner_task.cancel()
         telemenu_task.cancel()
-        await asyncio.gather(scanner_task, telemenu_task, v99_task,
+        await asyncio.gather(scanner_task, telemenu_task, v99_task, api_probe_task,
                              return_exceptions=True)
         if core.http_session and not core.http_session.closed:
             await core.http_session.close()
@@ -908,6 +910,21 @@ app = FastAPI(title="Crypto AI Signal Bot", lifespan=lifespan)
 # STARTUP DIAGNOSTICS
 # ============================================================
 
+
+async def api_market_probe():
+    log.info("Coinalyze startup: key %s", "set" if core.COINALYZE_API_KEY else "missing")
+    if core.COINALYZE_API_KEY:
+        try:
+            result = await asyncio.wait_for(core.coinalyze_oi("BTCUSDT"), timeout=60)
+            log.info("Coinalyze startup BTC OI: %s", "verified" if result else "no valid historical response")
+        except Exception as exc:
+            log.warning("Coinalyze startup probe failed: %s", type(exc).__name__)
+    try:
+        market = await asyncio.wait_for(core.livecoinwatch(), timeout=45)
+        log.info("LiveCoinWatch startup: %s coins, BTC price %s", len(market), "available" if market.get("BTC", {}).get("price",0)>0 else "unavailable")
+    except Exception as exc:
+        log.warning("LiveCoinWatch startup probe failed: %s", type(exc).__name__)
+    log.info("CryptoMeter paid flow: %s", "enabled" if os.getenv("CRYPTOMETER_PAID_FLOW","0")=="1" else "disabled")
 
 async def startup_diagnostics() -> None:
     def mark(value: str) -> str:
