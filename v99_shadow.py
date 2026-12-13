@@ -8,17 +8,21 @@ from v99_archive import seed
 import v99_stream
 import v99_alt_stream
 import v99_flow_store
+import v99_history_store
+_persist=False
 from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
 
 async def init():
-    global _ready
+    global _ready,_persist
     if os.getenv("V99_ENABLED","0")!="1" or not tracker.TRACKING_ENABLED: return
     _ready=await tracker._execute("""CREATE TABLE IF NOT EXISTS v99_setups (
     symbol TEXT, model TEXT, setup_time INTEGER, observed INTEGER, reference REAL,
     stop REAL, result TEXT, entry REAL, net_r REAL, stage INTEGER, funding_r REAL, cost_r REAL, target1 REAL, target2 REAL, target3 REAL,
     PRIMARY KEY(symbol,model,setup_time))""") is not None
+    if _ready and os.getenv("V99_PERSIST_HISTORY","0")=="1":
+        _persist=await v99_history_store.init()
 
 def detect(rows,flow):
     bars=aggregate(rows,3600)
@@ -89,7 +93,11 @@ async def scan(symbol):
     end=int(time.time()//3600)*3600
     async with _lock:
         old=_cache.get(symbol)
-        if old is None: old=await asyncio.to_thread(load_cache,symbol)
+        if old is None:
+            old=await asyncio.to_thread(load_cache,symbol)
+            if _persist:
+                remote=await v99_history_store.load(symbol)
+                if remote and (not old or remote[-1][0]>old[-1][0]): old=remote
         start=end-300*3600
         if not old or old[-1][0]+60<=start:
             archived=await asyncio.to_thread(seed,symbol,start,end)
@@ -121,6 +129,8 @@ async def scan(symbol):
         if not data: return
         _cache[symbol]=data
         await asyncio.to_thread(save_cache,symbol,data)
+        if _persist and len(data)==18000 and data[-1][0]+60==end:
+            await v99_history_store.save(symbol,data)
         log.info("V99 %s cache %s/18000",symbol,len(data))
         if len(data)!=18000 or data[-1][0]+60!=end: return
         if time.time()-end>300: return
