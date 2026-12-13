@@ -3,7 +3,10 @@ log=logging.getLogger(__name__)
 _saved={}
 import tracker
 async def init():
-    return await tracker._execute("CREATE TABLE IF NOT EXISTS v99_history (symbol TEXT PRIMARY KEY, last_minute INTEGER NOT NULL, candles TEXT NOT NULL)") is not None
+    rows=await tracker._execute("SELECT symbol FROM v99_history LIMIT 1")
+    if rows is not None: return True
+    await tracker._execute("CREATE TABLE IF NOT EXISTS v99_history (symbol TEXT PRIMARY KEY, last_minute INTEGER NOT NULL, candles TEXT NOT NULL)")
+    return await tracker._execute("SELECT symbol FROM v99_history LIMIT 1") is not None
 def valid(rows):
     return isinstance(rows,list) and 0<len(rows)<=18000 and all(len(r)==7 and all(math.isfinite(x) for x in r) and r[0]%60==0 and 0<r[3]<=min(r[1],r[4])<=max(r[1],r[4])<=r[2] and r[5]>=abs(r[6]) for r in rows) and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:]))
 async def save(symbol,rows):
