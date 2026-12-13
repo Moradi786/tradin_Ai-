@@ -15,10 +15,13 @@ async def run(source,symbols):
             try:
                 async with session.ws_connect(url,heartbeat=15) as ws:
                     await ws.send_json({"op":"subscribe","args":args})
+                    log.info("V99 research connected: %s",source)
                     async for msg in ws:
                         if msg.type!=aiohttp.WSMsgType.TEXT: continue
                         try:
                             d=json.loads(msg.data)
+                            if "event" in d or "success" in d:
+                                log.info("V99 research subscription %s: %s",source,d)
                             for item in d.get("data",[]):
                                 symbol=item["s"] if source=="bybit" else d["arg"]["instId"].replace("-USDT-SWAP","USDT")
                                 row=normalize(source,item)
@@ -26,8 +29,8 @@ async def run(source,symbols):
                                 latest[source,symbol]=time.monotonic()
                                 delay=5
                         except (ValueError,TypeError,KeyError): continue
-            except (aiohttp.ClientError,asyncio.TimeoutError):
-                log.warning("V99 research stream unavailable: %s",source)
+            except (aiohttp.ClientError,asyncio.TimeoutError) as exc:
+                log.warning("V99 research stream unavailable: %s %s",source,exc)
             await asyncio.sleep(delay)
             delay=min(delay*2,300)
 def fresh(source):
