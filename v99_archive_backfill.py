@@ -13,6 +13,9 @@ async def backfill(symbol,day):
     rows=[]
     for candle in candles:
         minute=candle[0]
+        if minute not in totals and candle[5]!=0:
+            log.warning('V99 archive missing nonzero turnover: %s %s',symbol,minute)
+            return False
         quote,delta,count=totals.get(minute,(0.,0.,0))
         if not all(math.isfinite(x) for x in (quote,delta)) or abs(delta)>quote or abs(quote-candle[5])>max(1e-8,candle[5]*.001):
             return False
