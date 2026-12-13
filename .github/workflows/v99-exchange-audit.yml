@@ -1,6 +1,10 @@
 name: V99 exchange history audit
 on:
   workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-exchange-audit.yml'
 jobs:
   audit:
     runs-on: ubuntu-latest
