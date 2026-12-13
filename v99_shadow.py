@@ -154,6 +154,8 @@ async def scan(symbol):
             observed=int(time.time())
             await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
             try:
+                from v99_derivatives import record
+                await record('binance',symbol,m,t)
                 context=await core.coinalyze_derivatives(symbol)
                 values=[context.get(k) for k in ("funding_pct","liquidated_long_usd","liquidated_short_usd")]
                 values=[v if isinstance(v,(int,float)) and math.isfinite(v) else None for v in values]
