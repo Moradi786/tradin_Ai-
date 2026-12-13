@@ -19,6 +19,7 @@ jobs:
           python-version: '3.11'
       - run: PYTHONPATH=. python -m unittest discover -s tests -p test_v99_bybit_archive.py
       - run: python -m py_compile v99_price_research.py v99_archive_backfill.py
+      - run: pip install -r requirements.txt
       - run: |
           python - <<'PY'
           import time
@@ -26,5 +27,16 @@ jobs:
           day=int(time.time()//86400)*86400-2*86400
           rows=download_day("ADAUSDT",day)
           print("Archive minutes:",len(rows))
-          assert len(rows)==1440
+          import asyncio
+          import core
+          from v99_bybit_history import history
+          async def verify():
+              candles=await history("ADAUSDT",day,day+86400,max_pages=2)
+              assert len(candles)==1440, "Independent candle history unavailable"
+              assert all(r[0]==day+i*60 for i,r in enumerate(candles))
+              missing=[r for r in candles if r[0] not in rows]
+              print("Missing archive minutes:",len(missing))
+              assert all(r[5]==0 for r in missing), "Missing trades in nonzero turnover minutes"
+              assert all(abs(rows.get(r[0],(0,0,0))[0]-r[5])<=max(1e-8,r[5]*.001) for r in candles), "Turnover mismatch"
+          asyncio.run(verify())
           PY
