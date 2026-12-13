@@ -1,6 +1,7 @@
 import asyncio,time,logging,os
 import v99_archive_backfill
 import v99_okx_backfill
+import v99_okx_coverage
 import tracker
 import core
 import v99_alt_stream
@@ -82,6 +83,9 @@ async def structure(symbols,cache):
                 if flow is not None:
                     report=coverage(flow,end)
                     log.info("V99 CVD coverage %s %s: %s",source,symbol,report)
+                if source=="okx" and os.getenv("V99_OKX_ARCHIVE_BACKFILL","0")=="1":
+                    combined=await v99_okx_coverage.inspect(symbol,end)
+                    log.info("V99 OKX combined coverage %s: %s",symbol,combined)
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
