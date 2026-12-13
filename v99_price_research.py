@@ -1,5 +1,6 @@
 import asyncio,time,logging,os
 import v99_archive_backfill
+import v99_okx_backfill
 import tracker
 import core
 import v99_alt_stream
@@ -41,6 +42,8 @@ async def run(symbols):
             await asyncio.sleep(max(1,end+60-time.time()))
     collector=asyncio.create_task(collect())
     tasks=[collector]
+    if os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
+        tasks.append(asyncio.create_task(v99_okx_backfill.run(symbols)))
     if os.getenv('V99_ARCHIVE_BACKFILL','0')=='1':
         tasks.append(asyncio.create_task(v99_archive_backfill.run(symbols)))
     try:
