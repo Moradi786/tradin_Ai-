@@ -933,6 +933,11 @@ async def api_market_probe():
         log.info("LiveCoinWatch startup: %s coins, BTC price %s", len(market), "available" if market.get("BTC", {}).get("price",0)>0 else "unavailable")
     except Exception as exc:
         log.warning("LiveCoinWatch startup probe failed: %s", type(exc).__name__)
+    try:
+        extra = await asyncio.wait_for(core.coinalyze_derivatives("BTCUSDT"), timeout=45)
+        log.info("Coinalyze BTC derivatives available: %s", ",".join(sorted(extra)) or "none")
+    except Exception as exc:
+        log.warning("Coinalyze derivatives probe failed: %s", type(exc).__name__)
     log.info("CryptoMeter paid flow: %s", "enabled" if os.getenv("CRYPTOMETER_PAID_FLOW","0")=="1" else "disabled")
 
 async def startup_diagnostics() -> None:
