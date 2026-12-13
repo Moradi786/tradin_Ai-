@@ -1,0 +1,30 @@
+name: V99 archive audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-archive-audit.yml'
+      - 'v99_bybit_archive.py'
+      - 'v99_archive_backfill.py'
+      - 'tests/test_v99_bybit_archive.py'
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_v99_bybit_archive.py
+      - run: python -m py_compile v99_price_research.py v99_archive_backfill.py
+      - run: |
+          python - <<'PY'
+          import time
+          from v99_bybit_archive import download_day
+          day=int(time.time()//86400)*86400-2*86400
+          rows=download_day("ADAUSDT",day)
+          print("Archive minutes:",len(rows))
+          assert len(rows)==1440
+          PY
