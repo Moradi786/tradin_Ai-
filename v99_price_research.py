@@ -1,11 +1,22 @@
 import asyncio,time,logging
 import tracker
+import core
+import v99_alt_stream
+from v99_delta_validation import reconcile
 from v99_okx_history import history
 from v99_structure import candidates
 log=logging.getLogger(__name__)
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_price_research (source TEXT,symbol TEXT,setup_time INTEGER,side INTEGER,model TEXT,PRIMARY KEY(source,symbol,setup_time,side,model))") is None: return
     cache={}
+    multipliers={}
+    instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
+    for item in (instruments or {}).get('data',[]):
+        try:
+            base=item['instId'].split('-')[0]
+            if item['instId']==base+'-USDT-SWAP' and item['ctValCcy']==base and item['ctType']=='linear':
+                multipliers[base+'USDT']=float(item['ctVal'])*float(item.get('ctMult') or 1)
+        except (KeyError,ValueError,TypeError): continue
     while True:
         end=int(time.time()//3600)*3600
         for symbol in symbols:
@@ -24,6 +35,12 @@ async def run(symbols):
                 if len(rows)!=18000 or any(r[0]!=start+i*60 for i,r in enumerate(rows)):
                     log.warning("OKX structure %s incomplete: %s",symbol,len(rows))
                     continue
+                if symbol in multipliers:
+                    samples=list(v99_alt_stream.trades.get(("okx",symbol),[]))
+                    for row in rows[-3:]:
+                        result=reconcile(samples,row[0],row[5],multipliers[symbol])
+                        if result:
+                            log.info("OKX delta research %s minute=%s matched turnover; uncertified",symbol,row[0])
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
