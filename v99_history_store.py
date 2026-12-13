@@ -1,15 +1,26 @@
-import json,math
+import json,math,gzip,base64,logging
+log=logging.getLogger(__name__)
+_saved={}
 import tracker
 async def init():
     return await tracker._execute("CREATE TABLE IF NOT EXISTS v99_history (symbol TEXT PRIMARY KEY, last_minute INTEGER NOT NULL, candles TEXT NOT NULL)") is not None
 def valid(rows):
     return isinstance(rows,list) and 0<len(rows)<=18000 and all(len(r)==7 and all(math.isfinite(x) for x in r) and r[0]%60==0 and 0<r[3]<=min(r[1],r[4])<=max(r[1],r[4])<=r[2] and r[5]>=abs(r[6]) for r in rows) and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:]))
 async def save(symbol,rows):
-    if not valid(rows): return False
-    return await tracker._execute("INSERT INTO v99_history VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET last_minute=excluded.last_minute,candles=excluded.candles WHERE excluded.last_minute>=v99_history.last_minute",[symbol,int(rows[-1][0]),json.dumps(rows,separators=(",",":"))]) is not None
+    if not valid(rows):
+        log.warning('V99 history %s rejected by validation',symbol)
+        return False
+    marker=(rows[0][0],rows[-1][0],len(rows))
+    if _saved.get(symbol)==marker: return True
+    payload='gz:'+base64.b64encode(gzip.compress(json.dumps(rows,separators=(',',':')).encode())).decode()
+    ok=await tracker._execute("INSERT INTO v99_history VALUES(?,?,?) ON CONFLICT(symbol) DO UPDATE SET last_minute=excluded.last_minute,candles=excluded.candles WHERE excluded.last_minute>=v99_history.last_minute",[symbol,int(rows[-1][0]),payload]) is not None
+    if ok: _saved[symbol]=marker
+    log.info("V99 Turso history %s: %s (%s candles, %s bytes)",symbol,"saved" if ok else "write failed",len(rows),len(payload))
+    return ok
 async def load(symbol):
     result=await tracker._execute("SELECT candles FROM v99_history WHERE symbol=?",[symbol])
     try:
-        rows=json.loads(result[0][0])
+        payload=result[0][0]
+        rows=json.loads(gzip.decompress(base64.b64decode(payload[3:])) if payload.startswith('gz:') else payload)
         return rows if valid(rows) else []
-    except (TypeError,ValueError,IndexError): return []
+    except (TypeError,ValueError,IndexError,OSError): return []
