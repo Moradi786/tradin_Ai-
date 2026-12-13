@@ -5,6 +5,7 @@ on:
     branches: [v99-shadow]
     paths:
       - '.github/workflows/v99-exchange-audit.yml'
+      - 'tests/v99_exchange_audit.py'
 jobs:
   audit:
     runs-on: ubuntu-latest
