@@ -8,6 +8,7 @@ from v99_structure import candidates
 log=logging.getLogger(__name__)
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_price_research (source TEXT,symbol TEXT,setup_time INTEGER,side INTEGER,model TEXT,PRIMARY KEY(source,symbol,setup_time,side,model))") is None: return
+    if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_delta_research (source TEXT NOT NULL,symbol TEXT NOT NULL,minute INTEGER NOT NULL,quote REAL NOT NULL,delta REAL NOT NULL,trades INTEGER NOT NULL,certified INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(source,symbol,minute))") is None: return
     cache={}
     multipliers={}
     instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
@@ -40,6 +41,7 @@ async def run(symbols):
                     for row in rows[-3:]:
                         result=reconcile(samples,row[0],row[5],multipliers[symbol])
                         if result:
+                            await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",["okx",symbol,row[0],result["quote"],result["delta"],result["trades"],0])
                             log.info("OKX delta research %s minute=%s matched turnover; uncertified",symbol,row[0])
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
