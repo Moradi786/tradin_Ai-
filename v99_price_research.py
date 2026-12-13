@@ -27,6 +27,20 @@ async def run(symbols):
             if item['instId']==base+'-USDT-SWAP' and item['ctValCcy']==base and item['ctType']=='linear':
                 multipliers[base+'USDT']=float(item['ctVal'])*float(item.get('ctMult') or 1)
         except (KeyError,ValueError,TypeError): continue
+    recovery_queue=asyncio.Queue(maxsize=40)
+    queued=set()
+    async def recover_missing():
+        while True:
+            symbol,missing,factor=await recovery_queue.get()
+            try:
+                for minute,result in await v99_okx_recent.recover(symbol,missing,factor):
+                    await tracker._execute('INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)',['okx',symbol,minute,result['quote'],result['delta'],result['trades'],0])
+            except Exception:
+                log.exception('V99 recent recovery failed: %s',symbol)
+            finally:
+                queued.discard(symbol)
+                recovery_queue.task_done()
+            await asyncio.sleep(1)
     async def collect():
         while True:
             cycle=int(time.time()//60)*60
@@ -50,13 +64,14 @@ async def run(symbols):
                                 log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
                             else: missing.append(row)
                         if source=="okx" and missing and os.getenv("V99_OKX_RECENT_RECOVERY","0")=="1":
-                            for minute,result in await v99_okx_recent.recover(symbol,missing,factor):
-                                await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,minute,result["quote"],result["delta"],result["trades"],0])
+                            if symbol not in queued and not recovery_queue.full():
+                                recovery_queue.put_nowait((symbol,missing,factor))
+                                queued.add(symbol)
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
             await asyncio.sleep(max(1,cycle+60-time.time()))
     collector=asyncio.create_task(collect())
-    tasks=[collector]
+    tasks=[collector,asyncio.create_task(recover_missing())]
     if os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
         tasks.append(asyncio.create_task(v99_okx_backfill.run(symbols)))
     if os.getenv('V99_ARCHIVE_BACKFILL','0')=='1':
