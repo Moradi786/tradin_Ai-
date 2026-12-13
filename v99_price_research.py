@@ -18,6 +18,29 @@ async def run(symbols):
             if item['instId']==base+'-USDT-SWAP' and item['ctValCcy']==base and item['ctType']=='linear':
                 multipliers[base+'USDT']=float(item['ctVal'])*float(item.get('ctMult') or 1)
         except (KeyError,ValueError,TypeError): continue
+    async def collect():
+        while True:
+            end=int(time.time()//60)*60
+            for symbol in symbols:
+                try:
+                    if symbol not in multipliers: continue
+                    samples=list(v99_alt_stream.trades.get(("okx",symbol),[]))
+                    rows=await history(symbol,end-180,end,max_pages=1)
+                    for row in rows:
+                        result=reconcile(samples,row[0],row[5],multipliers[symbol])
+                        if result:
+                            await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",["okx",symbol,row[0],result["quote"],result["delta"],result["trades"],0])
+                except Exception:
+                    log.exception("OKX minute research failed: %s",symbol)
+            await asyncio.sleep(max(1,end+60-time.time()))
+    collector=asyncio.create_task(collect())
+    try:
+        await structure(symbols,cache)
+    finally:
+        collector.cancel()
+        await asyncio.gather(collector,return_exceptions=True)
+
+async def structure(symbols,cache):
     while True:
         end=int(time.time()//3600)*3600
         for symbol in symbols:
@@ -36,13 +59,6 @@ async def run(symbols):
                 if len(rows)!=18000 or any(r[0]!=start+i*60 for i,r in enumerate(rows)):
                     log.warning("OKX structure %s incomplete: %s",symbol,len(rows))
                     continue
-                if symbol in multipliers:
-                    samples=list(v99_alt_stream.trades.get(("okx",symbol),[]))
-                    for row in rows[-3:]:
-                        result=reconcile(samples,row[0],row[5],multipliers[symbol])
-                        if result:
-                            await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",["okx",symbol,row[0],result["quote"],result["delta"],result["trades"],0])
-                            log.info("OKX delta research %s minute=%s matched turnover; uncertified",symbol,row[0])
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
