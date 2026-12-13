@@ -46,7 +46,7 @@ async def backfill(symbol,day,factor):
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_okx_archive_minutes(symbol TEXT,minute INTEGER,quote REAL,delta REAL,trades INTEGER,PRIMARY KEY(symbol,minute))") is None: return
     while True:
-        latest=int(time.time()//86400)*86400-3*86400
+        latest=int(time.time()//86400)*86400-2*86400
         days=[latest-i*86400 for i in range(13)]
         data=await core.http_get("https://www.okx.com/api/v5/public/instruments",{"instType":"SWAP"})
         factors={}
@@ -64,8 +64,9 @@ async def run(symbols):
                     if count and int(count[0][0])==1440: continue
                     ok=await backfill(symbol,day,factors[symbol])
                     log.info("V99 OKX archive %s day=%s reconciled and saved=%s",symbol,day,ok)
-                    # At most one missing day per symbol per sweep.
-                    break
+                    # An unpublished recent day must not block older history.
+                    if ok: break
+                    await asyncio.sleep(10)
             except Exception:
                 log.exception("V99 OKX archive failed: %s",symbol)
             finally:
