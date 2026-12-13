@@ -37,10 +37,14 @@ async def run(symbols):
                         if factor is None: continue
                         samples=list(v99_alt_stream.trades.get((source,symbol),[]))
                         if not samples and source!='okx': continue
-                        rows=await fetch(symbol,end-180,end,max_pages=1)
+                        rows=await fetch(symbol,end-360,end,max_pages=1)
+                        existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-360,end])
+                        if existing is None: continue
+                        saved={r[0] for r in existing}
                         missing=[]
                         for row in rows:
-                            result=reconcile(samples,row[0],row[5],factor)
+                            if row[0] in saved: continue
+                            result=reconcile(v99_alt_stream.minutes[source,symbol].get(row[0]),row[0],row[5],factor)
                             if result:
                                 await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,row[0],result["quote"],result["delta"],result["trades"],0])
                                 log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
