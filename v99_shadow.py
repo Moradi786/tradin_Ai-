@@ -195,6 +195,6 @@ def status_text():
             f"Binance REST: {'مسدود' if core.binance_blocked() else 'بدون مسدودیت ثبت‌شده'}\n"
             f"WebSocket تازه: {fresh}/{len(SYMBOLS)}\n"
             f"تاریخچه کامل: {ready}/{len(SYMBOLS)}\n"
-            f"Bybit research: {v99_alt_stream.fresh('bybit')}/{len(SYMBOLS)}\\n"
-            f"OKX research: {v99_alt_stream.fresh('okx')}/{len(SYMBOLS)}\\n"
+            f"Bybit research: {v99_alt_stream.fresh('bybit')}/{len(SYMBOLS)}\n"
+            f"OKX research: {v99_alt_stream.fresh('okx')}/{len(SYMBOLS)}\n"
             "حالت آزمایشی — بدون سفارش واقعی")
