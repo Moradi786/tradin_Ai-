@@ -7,6 +7,7 @@ import core,tracker
 from v99_archive import seed
 import v99_stream
 import v99_alt_stream
+import v99_flow_store
 from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
@@ -168,6 +169,8 @@ async def worker():
     if not _ready: return
     stream=asyncio.create_task(v99_stream.run([s+"USDT" for s in sorted(SYMBOLS)]))
     alternatives=[asyncio.create_task(v99_alt_stream.run(s,[b+"USDT" for b in sorted(SYMBOLS)])) for s in ("bybit","okx")] if os.getenv("V99_ALT_RESEARCH","0")=="1" else []
+    if alternatives and os.getenv("V99_STORE_SAMPLES","0")=="1":
+        alternatives.append(asyncio.create_task(v99_flow_store.run()))
     try:
         await scan_loop()
     finally:
