@@ -10,6 +10,7 @@ async def main():
     data=await core.http_get("https://www.okx.com/api/v5/public/instruments",{"instType":"SWAP"})
     instruments={x["instId"]:x for x in data["data"]}
     failed=[]
+    print('Streaming archive regression audit',flush=True)
     for base in SYMBOLS:
         try:
             item=instruments[base+"-USDT-SWAP"]
