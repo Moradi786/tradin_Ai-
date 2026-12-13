@@ -29,8 +29,9 @@ async def run(symbols):
         except (KeyError,ValueError,TypeError): continue
     async def collect():
         while True:
-            end=int(time.time()//60)*60
+            cycle=int(time.time()//60)*60
             for symbol in symbols:
+                end=int(time.time()//60)*60
                 try:
                     for source,fetch,factor in (("okx",history,multipliers.get(symbol)),("bybit",bybit_history,1.0)):
                         if factor is None: continue
@@ -49,7 +50,7 @@ async def run(symbols):
                                 await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,minute,result["quote"],result["delta"],result["trades"],0])
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
-            await asyncio.sleep(max(1,end+60-time.time()))
+            await asyncio.sleep(max(1,cycle+60-time.time()))
     collector=asyncio.create_task(collect())
     tasks=[collector]
     if os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
