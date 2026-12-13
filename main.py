@@ -9,7 +9,7 @@ Crypto AI Signal Bot — main
 اپ FastAPI و startup diagnostics. تمام منطق داده و تحلیل در core.py است.
 
 هوش مصنوعی (به ترتیب اولویت، با fallback):
-  Gemini -> Groq -> OpenRouter -> OpenAI
+  Optional external AI; disabled by default
 
 اجرا:
   python main.py
@@ -45,9 +45,9 @@ telemenu_task: Optional[asyncio.Task] = None
 
 def ai_providers() -> list:
     """ترتیب provider ها؛ AI_PROVIDER در صورت تنظیم اول می‌آید."""
+    if os.getenv("EXTERNAL_AI_ENABLED","0")!="1":
+        return []
     order = []
-    if GEMINI_API_KEY:
-        order.append("gemini")
     if GROQ_API_KEY:
         order.append("groq")
     if OPENROUTER_API_KEY:
@@ -96,37 +96,9 @@ async def openai_analysis(prompt: str) -> Optional[str]:
         return None
 
 
-async def gemini_analysis(prompt: str) -> Optional[str]:
-    if not GEMINI_API_KEY:
-        return None
-
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent"
-    )
-    data = await http_post(
-        url,
-        {"contents": [{"parts": [{"text": prompt}]}]},
-        {
-            "content-type": "application/json",
-            "x-goog-api-key": GEMINI_API_KEY,
-        },
-    )
-    if not data:
-        return None
-
-    try:
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts).strip()
-        return text or None
-    except (KeyError, IndexError, TypeError) as e:
-        log.warning("GEMINI PARSE ERROR: %s -> %s", e, str(data)[:200])
-        return None
-
-
 async def call_provider(provider: str, prompt: str) -> Optional[str]:
-    if provider == "gemini":
-        return await gemini_analysis(prompt)
+    if provider not in ai_providers():
+        return None
     if provider == "groq":
         return await openai_compatible(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -146,8 +118,7 @@ async def ai_check() -> None:
     providers = ai_providers()
     if not providers:
         log.warning(
-            "AI: no provider configured. Set one of GEMINI_API_KEY / "
-            "GROQ_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY."
+            "External AI disabled or not configured; numerical analysis only."
         )
         return
 
@@ -959,7 +930,7 @@ async def startup_diagnostics() -> None:
     log.info("TELEGRAM_BOT_TOKEN: %s", mark(TELEGRAM_BOT_TOKEN))
     log.info("TELEGRAM_CHAT_ID: %s", mark(TELEGRAM_CHAT_ID))
     log.info("OPENAI_API_KEY: %s", "set" if OPENAI_API_KEY else "not set")
-    log.info("GEMINI_API_KEY: %s", "set" if GEMINI_API_KEY else "not set")
+    log.info("Gemini: disabled")
     log.info("GROQ_API_KEY: %s", "set" if GROQ_API_KEY else "not set")
     log.info("OPENROUTER_API_KEY: %s",
              "set" if OPENROUTER_API_KEY else "not set")
