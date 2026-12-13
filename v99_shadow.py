@@ -22,6 +22,11 @@ async def init():
     symbol TEXT, model TEXT, setup_time INTEGER, observed INTEGER, reference REAL,
     stop REAL, result TEXT, entry REAL, net_r REAL, stage INTEGER, funding_r REAL, cost_r REAL, target1 REAL, target2 REAL, target3 REAL,
     PRIMARY KEY(symbol,model,setup_time))""") is not None
+    if _ready:
+        await tracker._execute("""CREATE TABLE IF NOT EXISTS v99_derivative_context (
+        symbol TEXT, model TEXT, setup_time INTEGER, observed INTEGER,
+        funding_pct REAL, liquidated_long_usd REAL, liquidated_short_usd REAL,
+        PRIMARY KEY(symbol,model,setup_time))""")
     if _ready and os.getenv("V99_PERSIST_HISTORY","0")=="1":
         _persist=await v99_history_store.init()
     log.info('V99 Turso history enabled=%s ready=%s',os.getenv('V99_PERSIST_HISTORY','0'),_persist)
@@ -146,7 +151,16 @@ async def scan(symbol):
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
             if pending is None or not pending or int(pending[0][0])>0: continue
-            await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,int(time.time()),ref,stop])
+            observed=int(time.time())
+            await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
+            try:
+                context=await core.coinalyze_derivatives(symbol)
+                values=[context.get(k) for k in ("funding_pct","liquidated_long_usd","liquidated_short_usd")]
+                values=[v if isinstance(v,(int,float)) and math.isfinite(v) else None for v in values]
+                await tracker._execute("INSERT OR IGNORE INTO v99_derivative_context VALUES(?,?,?,?,?,?,?)",[symbol,m,t,int(time.time()),*values])
+                log.info("V99 derivatives %s %s: funding=%s long_liq=%s short_liq=%s",symbol,m,*values)
+            except Exception:
+                log.exception("V99 derivative context unavailable: %s",symbol)
 
 def evaluate(rows,stop,funding,cost=.003):
     entry=rows[0][1]; risk=stop-entry
