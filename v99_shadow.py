@@ -4,6 +4,7 @@ log=logging.getLogger(__name__)
 from pathlib import Path
 from bisect import bisect_right
 import core,tracker
+from v99_archive import seed
 from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
@@ -81,12 +82,20 @@ async def history(symbol,start,end,max_pages=None):
     return out
 
 async def scan(symbol):
-    if not _ready or symbol.removesuffix("USDT") not in SYMBOLS or core.binance_blocked(): return
+    if not _ready or symbol.removesuffix("USDT") not in SYMBOLS : return
     end=int(time.time()//3600)*3600
     async with _lock:
         old=_cache.get(symbol)
         if old is None: old=await asyncio.to_thread(load_cache,symbol)
         start=end-300*3600
+        if not old or old[-1][0]+60<=start:
+            archived=await asyncio.to_thread(seed,symbol,start,end)
+            if archived:
+                old=archived
+                _cache[symbol]=old
+                await asyncio.to_thread(save_cache,symbol,old)
+                log.info("V99 archive %s: %s candles",symbol,len(old))
+        if core.binance_blocked(): return
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
         if old and old[0][0]<=start and start<old[-1][0]+60<=end:
             new=await history(symbol,old[-1][0]+60,end,max_pages=2)
@@ -149,8 +158,6 @@ async def worker():
     while True:
         if core.binance_blocked():
             log.info("V99 waiting: Binance REST blocked")
-            await asyncio.sleep(300)
-            continue
         for base in sorted(SYMBOLS):
             try:
                 await scan(base+"USDT")
