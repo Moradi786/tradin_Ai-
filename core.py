@@ -1046,6 +1046,9 @@ async def dexscreener_price(base: str) -> Optional[float]:
 
 async def free_site_price(base: str) -> Optional[float]:
     """آخرین راه برای قیمت لحظه‌ای: DeFiLlama → DEX Screener → CoinCap."""
+    market = await livecoinwatch()
+    price = num(market.get(base.upper(), {}).get("price"))
+    if price > 0: return price
     price = await defillama_price(base)
     if price:
         return price
@@ -1083,27 +1086,34 @@ async def coinglass_funding(symbol: str) -> Optional[dict]:
     return {"funding": rate, "symbol": symbol}
 
 
+_coinalyze_markets = {}
+_coinalyze_market_time = 0
+_coinalyze_lock = asyncio.Lock()
 async def coinalyze_oi(symbol: str) -> Optional[dict]:
-    """Open Interest فعلی از Coinalyze — فقط اگر COINALYZE_API_KEY ست شده."""
-    if not COINALYZE_API_KEY:
-        return None
-    base = symbol.replace("USDT", "")
-    data = await http_get(
-        "https://api.coinalyze.net/v1/open-interest",
-        {
-            "symbols": f"{base}USDT_PERP.A",
-            "convert_to_usd": "true",
-        },
-        {"api_key": COINALYZE_API_KEY},
-    )
-    if not isinstance(data, list) or not data:
-        return None
-    value = num(data[0].get("value"))
-    if value <= 0:
-        return None
-    return {"current": value, "change_pct": 0.0, "candles": 1,
-            "period": "now"}
-
+    global _coinalyze_markets, _coinalyze_market_time
+    if not COINALYZE_API_KEY: return None
+    async with _coinalyze_lock:
+        now=int(time.time())
+        headers={"api_key":COINALYZE_API_KEY}
+        if now-_coinalyze_market_time>86400:
+            _coinalyze_market_time=now
+            rows=await http_get("https://api.coinalyze.net/v1/future-markets",headers=headers)
+            if isinstance(rows,list):
+                _coinalyze_markets={str(x.get("symbol_on_exchange")):x["symbol"] for x in rows if x.get("exchange")=="A" and x.get("is_perpetual") and x.get("symbol")}
+                log.info("Coinalyze market discovery: %s contracts",len(_coinalyze_markets))
+        market=_coinalyze_markets.get(symbol)
+        if not market: return None
+        period=OI_PERIOD if OI_PERIOD in ("5min","15min","30min","1hour","2hour","4hour","6hour","12hour","daily") else {"5m":"5min","15m":"15min","30m":"30min","1h":"1hour","4h":"4hour"}.get(OI_PERIOD,"15min")
+        seconds={"5min":300,"15min":900,"30min":1800,"1hour":3600,"2hour":7200,"4hour":14400,"6hour":21600,"12hour":43200,"daily":86400}[period]
+        await asyncio.sleep(2)
+        rows=await http_get("https://api.coinalyze.net/v1/open-interest-history",{"symbols":market,"interval":period,"from":now-seconds*(OI_LOOKBACK+2),"to":now},headers)
+        if not isinstance(rows,list) or not rows: return None
+        history=sorted((x for x in rows[0].get("history",[]) if num(x.get("t"))+seconds<=now),key=lambda x:num(x.get("t")))[-OI_LOOKBACK:]
+        if len(history)<2 or now-num(history[-1].get("t"))>seconds*3: return None
+        first,last=num(history[0].get("c")),num(history[-1].get("c"))
+        if min(first,last)<=0: return None
+        log.info("Coinalyze OI verified response: %s",symbol)
+        return {"current":last,"change_pct":(last-first)/first*100,"candles":len(history),"period":OI_PERIOD,"source":"coinalyze"}
 
 # ============================================================
 # OKX (fallback جریان پول — taker buy/sell رایگان)
@@ -1489,6 +1499,7 @@ async def livecoinwatch() -> dict:
             vol_to_mcap = volume / market_cap
 
         result[symbol] = {
+            "price": num(item.get("rate")),
             "volume": volume,
             "market_cap": market_cap,
             "vol_to_mcap": vol_to_mcap,
@@ -1511,7 +1522,7 @@ async def livecoinwatch() -> dict:
 async def cryptometer_flow() -> dict:
     global cryptometer_disabled
 
-    if not CRYPTOMETER_API_KEY or cryptometer_disabled:
+    if os.getenv("CRYPTOMETER_PAID_FLOW", "0") != "1" or not CRYPTOMETER_API_KEY or cryptometer_disabled:
         return {}
 
     now = time.time()
@@ -1622,7 +1633,7 @@ async def money_flow(symbol: str) -> Optional[dict]:
         return await okx_flow(symbol)
 
     flow = await binance_flow(symbol)
-    if flow is None and binance_blocked():
+    if flow is None:
         # وسط درخواست بن شدیم → OKX
         return await okx_flow(symbol)
     return flow
@@ -1644,7 +1655,7 @@ async def binance_open_interest(symbol: str) -> Optional[dict]:
     if binance_blocked():
         data = None
         for source in (bybit_open_interest, okx_open_interest,
-                       bitget_open_interest):
+                       bitget_open_interest, coinalyze_oi):
             data = await source(symbol)
             if data:
                 break
@@ -1658,6 +1669,11 @@ async def binance_open_interest(symbol: str) -> Optional[dict]:
     )
 
     if not isinstance(rows, list) or len(rows) < 2:
+        for source in (bybit_open_interest, okx_open_interest, bitget_open_interest, coinalyze_oi):
+            data=await source(symbol)
+            if data:
+                oi_cache[symbol]={"timestamp":now,"data":data}
+                return data
         return None
 
     first = num(rows[0].get("sumOpenInterest"))
