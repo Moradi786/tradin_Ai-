@@ -1241,28 +1241,37 @@ async def klines(symbol: str, interval: str, limit: int = 100) -> list:
             _candle_cache[key] = (time.monotonic(), [list(row) for row in rows])
         return rows
 
+async def gate_klines(symbol: str, interval: str, limit: int = 100) -> list:
+    if not symbol.endswith("USDT"): return []
+    tf={"1m":"1m","5m":"5m","15m":"15m","30m":"30m","1h":"1h","4h":"4h","1d":"1d"}.get(interval)
+    if not tf: return []
+    raw=await http_get("https://api.gateio.ws/api/v4/futures/usdt/candlesticks",{"contract":symbol[:-4]+"_USDT","interval":tf,"limit":min(limit,1000)})
+    if not isinstance(raw,list): return []
+    try:
+        return [[int(x["t"])*1000,x["o"],x["h"],x["l"],x["c"],x["v"],0,x.get("sum",0),0,0,0,0] for x in sorted(raw,key=lambda x:int(x["t"]))]
+    except (KeyError,ValueError,TypeError): return []
+
+async def mexc_klines(symbol: str, interval: str, limit: int = 100) -> list:
+    if not symbol.endswith("USDT"): return []
+    tf={"1m":"Min1","5m":"Min5","15m":"Min15","30m":"Min30","1h":"Min60","4h":"Hour4","1d":"Day1"}.get(interval)
+    if not tf: return []
+    raw=await http_get("https://contract.mexc.com/api/v1/contract/kline/"+symbol[:-4]+"_USDT",{"interval":tf,"start":int(time.time())-limit*{"1m":60,"5m":300,"15m":900,"30m":1800,"1h":3600,"4h":14400,"1d":86400}[interval]})
+    try:
+        d=raw["data"]
+        return [[int(t)*1000,o,h,l,c,v,0,a,0,0,0,0] for t,o,h,l,c,v,a in zip(d["time"],d["open"],d["high"],d["low"],d["close"],d["vol"],d["amount"])][-limit:]
+    except (KeyError,ValueError,TypeError): return []
+
 async def _uncached_klines(symbol: str, interval: str, limit: int = 100) -> list:
-    # وقتی بایننس بن است: Bybit → OKX → KuCoin → Bitget → CryptoCompare.
-    if binance_blocked():
-        for source in (bybit_klines, okx_klines, kucoin_klines,
-                       bitget_klines, cryptocompare_klines):
-            data = await source(symbol, interval, limit)
-            if data:
-                return data
-        return []
-
-    data = await http_get(
-        f"{BINANCE}/fapi/v1/klines",
-        {"symbol": symbol, "interval": interval, "limit": limit},
-    )
-    if data:
-        return data
-    for source in (bybit_klines, okx_klines, kucoin_klines, bitget_klines, cryptocompare_klines):
-        data = await source(symbol, interval, limit)
-        if data:
-            return data
+    if not binance_blocked():
+        data=await http_get(f"{BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":interval,"limit":limit})
+        if isinstance(data,list) and data: return data
+    for source in (bybit_klines,okx_klines,kucoin_klines,bitget_klines,gate_klines,mexc_klines,cryptocompare_klines):
+        try:
+            data=await source(symbol,interval,limit)
+            if isinstance(data,list) and len(data)>=min(limit,20): return data
+        except Exception:
+            continue
     return []
-
 
 # ============================================================
 # RSI
