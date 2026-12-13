@@ -46,8 +46,8 @@ async def backfill(symbol,day,factor):
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_okx_archive_minutes(symbol TEXT,minute INTEGER,quote REAL,delta REAL,trades INTEGER,PRIMARY KEY(symbol,minute))") is None: return
     while True:
-        latest=int(time.time()//86400)*86400-2*86400
-        days=[latest-i*86400 for i in range(13)]
+        latest=int(time.time()//86400)*86400-86400
+        days=[latest-i*86400 for i in range(14)]
         data=await core.http_get("https://www.okx.com/api/v5/public/instruments",{"instType":"SWAP"})
         factors={}
         for x in (data or {}).get("data",[]):
@@ -75,4 +75,4 @@ async def run(symbols):
                 log.exception("V99 OKX archive failed: %s",symbol)
             finally:
                 await asyncio.sleep(30)
-        await asyncio.sleep(21600)
+        await asyncio.sleep(3600)
