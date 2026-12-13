@@ -379,12 +379,32 @@ async def _request(method: str, url: str, retries: int = 2, **kwargs):
         return await _request_raw(method, url, retries, **kwargs)
 
 
+# Conservative per-process budgets; rolling windows include failed attempts.
+from collections import deque as _budget_deque
+_api_budget_events={}
+_api_budget_limits={"api.coinalyze.net":(30,60),"api.livecoinwatch.com":(8000,86400),"api.cryptometer.io":(250,86400),"pro-api.coinmarketcap.com":(250,86400)}
+def _api_budget_allow(host):
+    limit=_api_budget_limits.get(host)
+    if not limit: return True
+    count,window=limit
+    now=time.monotonic()
+    q=_api_budget_events.setdefault(host,_budget_deque())
+    while q and q[0]<=now-window: q.popleft()
+    if len(q)>=count: return False
+    q.append(now)
+    return True
+
 async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
     """درخواست HTTP با retry ساده. در خطا None برمی‌گرداند."""
     session = await get_session()
     for attempt in range(retries + 1):
         if ("binance" in url and binance_blocked()) or ("okx.com" in url and okx_blocked()):
             return None
+        host = urlsplit(url).hostname or ""
+        if not _api_budget_allow(host):
+            log.warning("API local budget reached: %s",host)
+            return None
+        if time.monotonic() < _market_blocked.get(host,0): return None
         try:
             async with session.request(method, url, **kwargs) as response:
                 if response.status != 200:
