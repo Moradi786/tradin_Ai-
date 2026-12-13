@@ -2526,3 +2526,24 @@ def detect_signal(rsi_data, volume, flow, btc, market,
     volume["strict_quality"] = quality
     volume.update(apply_atr_risk_levels(candidate, volume))
     return candidate
+
+_cryptometer_trend_cache=(0,{})
+async def cryptometer_free_trend():
+    global _cryptometer_trend_cache
+    if not CRYPTOMETER_API_KEY: return {}
+    now=time.time()
+    if now-_cryptometer_trend_cache[0]<900: return _cryptometer_trend_cache[1]
+    data=await http_get("https://api.cryptometer.io/trend-indicator-v3/",{"api_key":CRYPTOMETER_API_KEY})
+    result={}
+    if isinstance(data,dict) and str(data.get("success")).lower() in ("true","1"):
+        rows=data.get("data")
+        if isinstance(rows,list) and rows:
+            row=rows[0]
+            try:
+                from datetime import datetime
+                stamp=datetime.fromisoformat(row["timestamp"].replace("Z","+00:00")).timestamp()
+                values={k:float(row[k]) for k in ("trend_score","buy_pressure","sell_pressure")}
+                if 0<=now-stamp<=3600 and all(0<=v<=100 for v in values.values()): result=values
+            except (ValueError,TypeError,KeyError): pass
+    _cryptometer_trend_cache=(now,result)
+    return result
