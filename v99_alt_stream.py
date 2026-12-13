@@ -7,7 +7,7 @@ log=logging.getLogger(__name__)
 latest={}
 trades=defaultdict(lambda:deque(maxlen=2000))
 async def run(source,symbols):
-    url={"bybit":"wss://stream.bybit.com/v5/public/linear","okx":"wss://ws.okx.com:8443/ws/v5/public"}[source]
+    url={"bybit":"wss://stream.bybit.com/v5/public/linear","okx":"wss://ws.okx.com:443/ws/v5/public"}[source]
     args=["publicTrade."+s for s in symbols] if source=="bybit" else [{"channel":"trades","instId":s[:-4]+"-USDT-SWAP"} for s in symbols]
     delay=5
     async with aiohttp.ClientSession() as session:
