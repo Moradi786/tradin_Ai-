@@ -15,4 +15,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python tests/v99_okx_archive_probe.py
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_v99_okx_archive.py
+      - run: PYTHONPATH=. python tests/v99_okx_archive_probe.py
