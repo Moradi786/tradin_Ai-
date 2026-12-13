@@ -100,6 +100,7 @@ async def scan(symbol):
                 remote=await v99_history_store.load(symbol)
                 if remote and (not old or remote[-1][0]>old[-1][0]): old=remote
         start=end-300*3600
+        if old: _cache[symbol]=old
         if not old or old[-1][0]+60<=start:
             archived=await asyncio.to_thread(seed,symbol,start,end)
             if archived:
@@ -126,8 +127,9 @@ async def scan(symbol):
             if not new: return
             data=[x for x in old+new if x[0]>=start]
         else:
-            if core.binance_blocked(): return
-            data=await history(symbol,start,end,max_pages=2)
+            data=v99_stream.contiguous(symbol,start,end)
+            if not data and not core.binance_blocked():
+                data=await history(symbol,start,end,max_pages=2)
         if not data: return
         if any(x[0]!=data[0][0]+60*i for i,x in enumerate(data)): return
         _cache[symbol]=data
@@ -135,7 +137,7 @@ async def scan(symbol):
         if _persist and len(data)==18000 and data[-1][0]+60==end:
             await v99_history_store.save(symbol,data)
         log.info("V99 %s cache %s/18000",symbol,len(data))
-        if len(data)!=18000 or data[-1][0]+60!=end: return
+        if len(data)!=18000 or data[0][0]!=start or data[-1][0]+60!=end: return
         if time.time()-end>300: return
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
