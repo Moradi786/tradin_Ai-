@@ -183,3 +183,14 @@ async def scan_loop():
 async def stats():
     if not _ready: return None
     return await tracker._execute("SELECT model,COALESCE(result,'PENDING'),COUNT(*),AVG(net_r) FROM v99_setups GROUP BY model,result")
+
+def status_text():
+    now=int(time.time())
+    fresh=sum(1 for buf in v99_stream.buffers.values() if buf and now-max(buf)<180)
+    end=now//3600*3600
+    ready=sum(1 for rows in _cache.values() if len(rows)==18000 and rows[-1][0]+60==end)
+    return (f"موتور: {'فعال' if _ready else 'غیرفعال یا دیتابیس آماده نیست'}\n"
+            f"Binance REST: {'مسدود' if core.binance_blocked() else 'بدون مسدودیت ثبت‌شده'}\n"
+            f"WebSocket تازه: {fresh}/{len(SYMBOLS)}\n"
+            f"تاریخچه کامل: {ready}/{len(SYMBOLS)}\n"
+            "حالت آزمایشی — بدون سفارش واقعی")
