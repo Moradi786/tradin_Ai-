@@ -13,6 +13,7 @@ async def run(symbols):
                 start=end-300*3600
                 old=cache.get(symbol,[])
                 cursor=old[-1][0]+60 if old else start
+                if old and old[0][0]>start: old=[]; cursor=start
                 if cursor<start or cursor>end: old=[]; cursor=start
                 extra=await history(symbol,cursor,end,max_pages=65 if not old else 12) if cursor<end else []
                 rows=[r for r in old+extra if r[0]>=start]
