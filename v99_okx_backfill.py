@@ -62,7 +62,11 @@ async def run(symbols):
                 for day in days:
                     count=await tracker._execute("SELECT COUNT(*) FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?",[symbol,day,day+86400])
                     if count and int(count[0][0])==1440: continue
-                    ok=await backfill(symbol,day,factors[symbol])
+                    try:
+                        ok=await backfill(symbol,day,factors[symbol])
+                    except Exception:
+                        log.exception("V99 OKX archive day unavailable: %s %s",symbol,day)
+                        ok=False
                     log.info("V99 OKX archive %s day=%s reconciled and saved=%s",symbol,day,ok)
                     # An unpublished recent day must not block older history.
                     if ok: break
