@@ -873,7 +873,7 @@ async def scanner_loop() -> None:
 async def lifespan(app_instance: FastAPI):
     global scanner_task, telemenu_task
 
-    await startup_diagnostics()
+    diagnostics_task = asyncio.create_task(deferred_diagnostics())
     api_probe_task = asyncio.create_task(api_market_probe())
     await tracker.init_db()
     await v7_tracker.init()
@@ -889,11 +889,12 @@ async def lifespan(app_instance: FastAPI):
     try:
         yield
     finally:
+        diagnostics_task.cancel()
         api_probe_task.cancel()
         v99_task.cancel()
         scanner_task.cancel()
         telemenu_task.cancel()
-        await asyncio.gather(scanner_task, telemenu_task, v99_task, api_probe_task,
+        await asyncio.gather(scanner_task, telemenu_task, v99_task, api_probe_task, diagnostics_task,
                              return_exceptions=True)
         if core.http_session and not core.http_session.closed:
             await core.http_session.close()
@@ -911,7 +912,15 @@ app = FastAPI(title="Crypto AI Signal Bot", lifespan=lifespan)
 # ============================================================
 
 
+async def deferred_diagnostics():
+    await asyncio.sleep(10)
+    try:
+        await asyncio.wait_for(startup_diagnostics(), timeout=60)
+    except Exception as exc:
+        log.warning("Startup diagnostics incomplete: %s", type(exc).__name__)
+
 async def api_market_probe():
+    await asyncio.sleep(20)
     log.info("Coinalyze startup: key %s", "set" if core.COINALYZE_API_KEY else "missing")
     if core.COINALYZE_API_KEY:
         try:
