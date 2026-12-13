@@ -4,6 +4,7 @@ import v99_okx_backfill
 import v99_okx_coverage
 import v99_okx_recent
 from v99_cvd_window import build
+from v99_fallback import choose
 import tracker
 import core
 import v99_alt_stream
@@ -16,6 +17,7 @@ log=logging.getLogger(__name__)
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_price_research (source TEXT,symbol TEXT,setup_time INTEGER,side INTEGER,model TEXT,PRIMARY KEY(source,symbol,setup_time,side,model))") is None: return
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_delta_research (source TEXT NOT NULL,symbol TEXT NOT NULL,minute INTEGER NOT NULL,quote REAL NOT NULL,delta REAL NOT NULL,trades INTEGER NOT NULL,certified INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(source,symbol,minute))") is None: return
+    if await tracker._execute('CREATE TABLE IF NOT EXISTS v99_fallback_research(source TEXT,symbol TEXT,model TEXT,setup_time INTEGER,reference REAL,stop REAL,PRIMARY KEY(source,symbol,model,setup_time))') is None: return
     cache={}
     multipliers={}
     instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
@@ -98,6 +100,12 @@ async def structure(symbols,cache):
                         if archive is not None and flow is not None:
                             window=build(rows,archive,[r[:3] for r in flow],end)
                             log.info("V99 OKX CVD %s complete reconciled research window=%s",symbol,window is not None)
+                            if window is not None:
+                                from v99_shadow import detect
+                                venue,prices,delta=choose({source:(rows,archive,[r[:3] for r in flow])},end)
+                                if venue:
+                                    for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
+                                        await tracker._execute("INSERT OR IGNORE INTO v99_fallback_research VALUES(?,?,?,?,?,?)",[venue,symbol,m,t,ref,stop])
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
