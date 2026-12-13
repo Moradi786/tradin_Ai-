@@ -5,6 +5,7 @@ from pathlib import Path
 from bisect import bisect_right
 import core,tracker
 from v99_archive import seed
+import v99_stream
 from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
@@ -95,13 +96,17 @@ async def scan(symbol):
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
                 log.info("V99 archive %s: %s candles",symbol,len(old))
-        if core.binance_blocked(): return
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
         if old and old[0][0]<=start and start<old[-1][0]+60<=end:
-            new=await history(symbol,old[-1][0]+60,end,max_pages=2)
-            if new is None: return
+            new=v99_stream.contiguous(symbol,old[-1][0]+60,end)
+            cursor=old[-1][0]+60+60*len(new)
+            if cursor<end and not core.binance_blocked():
+                extra=await history(symbol,cursor,end,max_pages=2)
+                if extra: new.extend(extra)
+            if not new: return
             data=[x for x in old+new if x[0]>=start]
         else:
+            if core.binance_blocked(): return
             data=await history(symbol,start,end,max_pages=2)
         if not data: return
         _cache[symbol]=data
@@ -151,6 +156,15 @@ async def check_pending():
         await tracker._execute("UPDATE v99_setups SET result=?,entry=?,net_r=?,stage=?,funding_r=?,cost_r=?,target1=?,target2=?,target3=? WHERE symbol=? AND model=? AND setup_time=? AND result IS NULL",[*outcome,symbol,m,t])
 
 async def worker():
+    if not _ready: return
+    stream=asyncio.create_task(v99_stream.run([s+"USDT" for s in sorted(SYMBOLS)]))
+    try:
+        await scan_loop()
+    finally:
+        stream.cancel()
+        await asyncio.gather(stream,return_exceptions=True)
+
+async def scan_loop():
     if not _ready:
         log.warning("V99 disabled or database unavailable")
         return
