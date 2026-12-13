@@ -3,6 +3,7 @@ import tracker
 import core
 import v99_alt_stream
 from v99_delta_validation import reconcile
+from v99_cvd_coverage import coverage
 from v99_okx_history import history
 from v99_bybit_history import history as bybit_history
 from v99_structure import candidates
@@ -70,6 +71,10 @@ async def structure(symbols,cache):
                 if not source:
                     log.warning("V99 alternative structure %s: no complete venue window",symbol)
                     continue
+                flow=await tracker._execute("SELECT minute,quote,delta,certified FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",[source,symbol,end-1260*60,end])
+                if flow is not None:
+                    report=coverage(flow,end)
+                    log.info("V99 CVD coverage %s %s: %s",source,symbol,report)
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
