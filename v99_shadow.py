@@ -97,6 +97,14 @@ async def scan(symbol):
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
                 log.info("V99 archive %s: %s candles",symbol,len(old))
+        # Extend stale archive prefixes when another UTC day becomes available.
+        if old and old[-1][0]+60 < end//86400*86400:
+            cursor=old[-1][0]+60
+            extra=await asyncio.to_thread(seed,symbol,cursor,end)
+            if extra and extra[0][0]==cursor:
+                old=[x for x in old+extra if x[0]>=start]
+                _cache[symbol]=old
+                await asyncio.to_thread(save_cache,symbol,old)
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
         if old and old[0][0]<=start and start<old[-1][0]+60<=end:
             new=v99_stream.contiguous(symbol,old[-1][0]+60,end)
