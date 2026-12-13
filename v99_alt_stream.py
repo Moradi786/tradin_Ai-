@@ -3,8 +3,10 @@ import asyncio,json,logging,time
 from collections import defaultdict,deque
 import aiohttp
 from v99_alt_flow import normalize
+from v99_minute_buffer import MinuteBuffer
 log=logging.getLogger(__name__)
 latest={}
+minutes=defaultdict(lambda:MinuteBuffer(minutes=6,limit=4000))
 trades=defaultdict(lambda:deque(maxlen=2000))
 async def run(source,symbols):
     url={"bybit":"wss://stream.bybit.com/v5/public/linear","okx":"wss://ws.okx.com:443/ws/v5/public"}[source]
@@ -26,6 +28,7 @@ async def run(source,symbols):
                                 symbol=item["s"] if source=="bybit" else d["arg"]["instId"].replace("-USDT-SWAP","USDT")
                                 row=normalize(source,item)
                                 trades[source,symbol].append(row)
+                                minutes[source,symbol].add(row)
                                 latest[source,symbol]=time.monotonic()
                                 delay=5
                         except (ValueError,TypeError,KeyError): continue
