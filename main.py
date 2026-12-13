@@ -520,11 +520,6 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     await v7_scan(symbol)
                 except Exception as exc:
                     log.warning("V7 scan failed: %s", exc)
-            if os.getenv("V99_ENABLED", "0") == "1":
-                try:
-                    await v99_shadow.scan(symbol)
-                except Exception as exc:
-                    log.warning("V99 scan failed: %s", exc)
             volume = await volume_analysis(symbol)
             if not volume:
                 return
@@ -882,6 +877,7 @@ async def lifespan(app_instance: FastAPI):
     await tracker.init_db()
     await v7_tracker.init()
     await v99_shadow.init()
+    v99_task = asyncio.create_task(v99_shadow.worker())
 
     scanner_task = asyncio.create_task(scanner_loop())
     log.info("Scanner task started.")
@@ -892,9 +888,10 @@ async def lifespan(app_instance: FastAPI):
     try:
         yield
     finally:
+        v99_task.cancel()
         scanner_task.cancel()
         telemenu_task.cancel()
-        await asyncio.gather(scanner_task, telemenu_task,
+        await asyncio.gather(scanner_task, telemenu_task, v99_task,
                              return_exceptions=True)
         if core.http_session and not core.http_session.closed:
             await core.http_session.close()
