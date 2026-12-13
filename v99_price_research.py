@@ -2,6 +2,7 @@ import asyncio,time,logging,os
 import v99_archive_backfill
 import v99_okx_backfill
 import v99_okx_coverage
+import v99_okx_recent
 import tracker
 import core
 import v99_alt_stream
@@ -31,13 +32,18 @@ async def run(symbols):
                     for source,fetch,factor in (("okx",history,multipliers.get(symbol)),("bybit",bybit_history,1.0)):
                         if factor is None: continue
                         samples=list(v99_alt_stream.trades.get((source,symbol),[]))
-                        if not samples: continue
+                        if not samples and source!='okx': continue
                         rows=await fetch(symbol,end-180,end,max_pages=1)
+                        missing=[]
                         for row in rows:
                             result=reconcile(samples,row[0],row[5],factor)
                             if result:
                                 await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,row[0],result["quote"],result["delta"],result["trades"],0])
                                 log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
+                            else: missing.append(row)
+                        if source=="okx" and missing and os.getenv("V99_OKX_RECENT_RECOVERY","0")=="1":
+                            for minute,result in await v99_okx_recent.recover(symbol,missing,factor):
+                                await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,minute,result["quote"],result["delta"],result["trades"],0])
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
             await asyncio.sleep(max(1,end+60-time.time()))
