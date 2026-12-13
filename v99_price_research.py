@@ -24,15 +24,18 @@ async def run(symbols):
             end=int(time.time()//60)*60
             for symbol in symbols:
                 try:
-                    if symbol not in multipliers: continue
-                    samples=list(v99_alt_stream.trades.get(("okx",symbol),[]))
-                    rows=await history(symbol,end-180,end,max_pages=1)
-                    for row in rows:
-                        result=reconcile(samples,row[0],row[5],multipliers[symbol])
-                        if result:
-                            await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",["okx",symbol,row[0],result["quote"],result["delta"],result["trades"],0])
+                    for source,fetch,factor in (("okx",history,multipliers.get(symbol)),("bybit",bybit_history,1.0)):
+                        if factor is None: continue
+                        samples=list(v99_alt_stream.trades.get((source,symbol),[]))
+                        if not samples: continue
+                        rows=await fetch(symbol,end-180,end,max_pages=1)
+                        for row in rows:
+                            result=reconcile(samples,row[0],row[5],factor)
+                            if result:
+                                await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,row[0],result["quote"],result["delta"],result["trades"],0])
+                                log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
                 except Exception:
-                    log.exception("OKX minute research failed: %s",symbol)
+                    log.exception("Alternative minute research failed: %s",symbol)
             await asyncio.sleep(max(1,end+60-time.time()))
     collector=asyncio.create_task(collect())
     try:
