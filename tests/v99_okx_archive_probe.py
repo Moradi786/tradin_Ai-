@@ -4,7 +4,7 @@ import core
 from v99_okx_archive import aggregate,reconcile
 from v99_okx_history import history
 async def main():
-    day=datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=3)
+    day=datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=2)
     start=int(datetime.datetime.combine(day,datetime.time(),datetime.timezone.utc).timestamp())
     end=start+86400
     inst="ADA-USDT-SWAP"
