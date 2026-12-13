@@ -1,5 +1,6 @@
 """Shadow only. No Telegram signals or orders."""
-import os,time,math,asyncio,json,gzip
+import os,time,math,asyncio,json,gzip,logging
+log=logging.getLogger(__name__)
 from pathlib import Path
 from bisect import bisect_right
 import core,tracker
@@ -96,6 +97,7 @@ async def scan(symbol):
         if not data: return
         _cache[symbol]=data
         await asyncio.to_thread(save_cache,symbol,data)
+        log.info("V99 %s cache %s/18000",symbol,len(data))
         if len(data)!=18000 or data[-1][0]+60!=end: return
         if time.time()-end>300: return
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
@@ -138,6 +140,24 @@ async def check_pending():
         if not all(math.isfinite(v) for v in funding.values()): continue
         outcome=evaluate(rows,float(stop),funding)
         await tracker._execute("UPDATE v99_setups SET result=?,entry=?,net_r=?,stage=?,funding_r=?,cost_r=?,target1=?,target2=?,target3=? WHERE symbol=? AND model=? AND setup_time=? AND result IS NULL",[*outcome,symbol,m,t])
+
+async def worker():
+    if not _ready:
+        log.warning("V99 disabled or database unavailable")
+        return
+    log.info("V99 worker started: %s symbols",len(SYMBOLS))
+    while True:
+        if core.binance_blocked():
+            log.info("V99 waiting: Binance REST blocked")
+            await asyncio.sleep(300)
+            continue
+        for base in sorted(SYMBOLS):
+            try:
+                await scan(base+"USDT")
+            except Exception:
+                log.exception("V99 scan failed: %s",base)
+            await asyncio.sleep(1)
+        await asyncio.sleep(60)
 
 async def stats():
     if not _ready: return None
