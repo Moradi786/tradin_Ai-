@@ -4,6 +4,7 @@ import core
 import v99_alt_stream
 from v99_delta_validation import reconcile
 from v99_okx_history import history
+from v99_bybit_history import history as bybit_history
 from v99_structure import candidates
 log=logging.getLogger(__name__)
 async def run(symbols):
@@ -40,30 +41,37 @@ async def run(symbols):
         collector.cancel()
         await asyncio.gather(collector,return_exceptions=True)
 
+async def price_window(symbol,start,end,cache):
+    # Never join candles from different venues.
+    for source,fetch,limit in (("okx",history,65),("bybit",bybit_history,20)):
+        key=(source,symbol)
+        old=cache.get(key,[])
+        if old and (old[0][0]>start or not start<=old[-1][0]+60<=end):
+            old=[]
+        cursor=old[-1][0]+60 if old else start
+        extra=await fetch(symbol,cursor,end,max_pages=limit) if cursor<end else []
+        rows=[r for r in old+extra if start<=r[0]<end]
+        if rows and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:])):
+            cache[key]=rows
+        if len(rows)==18000 and all(r[0]==start+i*60 for i,r in enumerate(rows)):
+            return source,rows
+    return None,[]
+
 async def structure(symbols,cache):
     while True:
         end=int(time.time()//3600)*3600
         for symbol in symbols:
             try:
                 start=end-300*3600
-                old=cache.get(symbol,[])
-                cursor=old[-1][0]+60 if old else start
-                if old and old[0][0]>start: old=[]; cursor=start
-                if cursor<start or cursor>end: old=[]; cursor=start
-                extra=await history(symbol,cursor,end,max_pages=65 if not old else 12) if cursor<end else []
-                rows=[r for r in old+extra if r[0]>=start]
-                if rows and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:])):
-                    cache[symbol]=rows
-                else:
-                    cache.pop(symbol,None)
-                if len(rows)!=18000 or any(r[0]!=start+i*60 for i,r in enumerate(rows)):
-                    log.warning("OKX structure %s incomplete: %s",symbol,len(rows))
+                source,rows=await price_window(symbol,start,end,cache)
+                if not source:
+                    log.warning("V99 alternative structure %s: no complete venue window",symbol)
                     continue
                 events=await asyncio.to_thread(candidates,[r[:5] for r in rows],15,60)
                 for t,side,key,model in events:
                     if t==end and model=="B":
-                        await tracker._execute("INSERT OR IGNORE INTO v99_price_research VALUES(?,?,?,?,?)",["okx",symbol,t,side,model])
-                log.info("OKX structure %s verified: 18000 candles; CVD unavailable",symbol)
+                        await tracker._execute("INSERT OR IGNORE INTO v99_price_research VALUES(?,?,?,?,?)",[source,symbol,t,side,model])
+                log.info("V99 %s structure %s verified: 18000 candles; CVD unavailable",source,symbol)
             except Exception:
                 log.exception("OKX structure research failed: %s",symbol)
             finally:
