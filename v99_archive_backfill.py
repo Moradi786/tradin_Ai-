@@ -8,6 +8,7 @@ log=logging.getLogger(__name__)
 async def backfill(symbol,day):
     candles=await history(symbol,day,day+86400,max_pages=2)
     if len(candles)!=1440 or any(r[0]!=day+i*60 for i,r in enumerate(candles)):
+        log.warning('V99 archive validation unavailable: %s day=%s candles=%s',symbol,day,len(candles))
         return False
     totals=await asyncio.to_thread(download_day,symbol,day)
     rows=[]
@@ -34,6 +35,9 @@ async def run(symbols):
                 if existing and int(existing[0][0])==1440: continue
                 ok=await backfill(symbol,day)
                 log.info("V99 Bybit archive %s day=%s reconciled=%s",symbol,day,ok)
+                if not ok:
+                    # Avoid repeatedly requesting all symbols when validation is unavailable.
+                    break
             except Exception:
                 log.exception("V99 archive backfill failed: %s",symbol)
             finally:
