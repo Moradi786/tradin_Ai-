@@ -796,6 +796,10 @@ async def scan() -> None:
         or btc_ticker.get("price")
     )
     if btc_price <= 0:
+        btc_price = num((lwc.get("BTC") or {}).get("price"))
+        if btc_price > 0:
+            log.info("BTC-volume filter: using LiveCoinWatch USD reference")
+    if btc_price <= 0:
         log.error("Cannot apply BTC-volume filter: BTCUSDT price is unavailable; skipping scan safely.")
         return
     min_quote_volume = min_volume_btc * btc_price
