@@ -6,6 +6,7 @@ from bisect import bisect_right
 import core,tracker
 from v99_archive import seed
 import v99_stream
+import v99_alt_stream
 from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
@@ -158,11 +159,12 @@ async def check_pending():
 async def worker():
     if not _ready: return
     stream=asyncio.create_task(v99_stream.run([s+"USDT" for s in sorted(SYMBOLS)]))
+    alternatives=[asyncio.create_task(v99_alt_stream.run(s,[b+"USDT" for b in sorted(SYMBOLS)])) for s in ("bybit","okx")] if os.getenv("V99_ALT_RESEARCH","0")=="1" else []
     try:
         await scan_loop()
     finally:
-        stream.cancel()
-        await asyncio.gather(stream,return_exceptions=True)
+        for task in [stream,*alternatives]: task.cancel()
+        await asyncio.gather(stream,*alternatives,return_exceptions=True)
 
 async def scan_loop():
     if not _ready:
@@ -193,4 +195,6 @@ def status_text():
             f"Binance REST: {'مسدود' if core.binance_blocked() else 'بدون مسدودیت ثبت‌شده'}\n"
             f"WebSocket تازه: {fresh}/{len(SYMBOLS)}\n"
             f"تاریخچه کامل: {ready}/{len(SYMBOLS)}\n"
+            f"Bybit research: {v99_alt_stream.fresh('bybit')}/{len(SYMBOLS)}\\n"
+            f"OKX research: {v99_alt_stream.fresh('okx')}/{len(SYMBOLS)}\\n"
             "حالت آزمایشی — بدون سفارش واقعی")
