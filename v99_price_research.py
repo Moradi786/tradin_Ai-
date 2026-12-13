@@ -5,12 +5,21 @@ from v99_structure import candidates
 log=logging.getLogger(__name__)
 async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_price_research (source TEXT,symbol TEXT,setup_time INTEGER,side INTEGER,model TEXT,PRIMARY KEY(source,symbol,setup_time,side,model))") is None: return
+    cache={}
     while True:
         end=int(time.time()//3600)*3600
         for symbol in symbols:
             try:
                 start=end-300*3600
-                rows=await history(symbol,start,end)
+                old=cache.get(symbol,[])
+                cursor=old[-1][0]+60 if old else start
+                if cursor<start or cursor>end: old=[]; cursor=start
+                extra=await history(symbol,cursor,end,max_pages=65 if not old else 12) if cursor<end else []
+                rows=[r for r in old+extra if r[0]>=start]
+                if rows and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:])):
+                    cache[symbol]=rows
+                else:
+                    cache.pop(symbol,None)
                 if len(rows)!=18000 or any(r[0]!=start+i*60 for i,r in enumerate(rows)):
                     log.warning("OKX structure %s incomplete: %s",symbol,len(rows))
                     continue
