@@ -938,6 +938,11 @@ async def api_market_probe():
         log.info("Coinalyze BTC derivatives available: %s", ",".join(sorted(extra)) or "none")
     except Exception as exc:
         log.warning("Coinalyze derivatives probe failed: %s", type(exc).__name__)
+    try:
+        trend=await asyncio.wait_for(core.cryptometer_free_trend(),timeout=30)
+        log.info("CryptoMeter free trend: %s","verified" if trend else "unavailable")
+    except Exception as exc:
+        log.warning("CryptoMeter free trend probe: %s",type(exc).__name__)
     log.info("CryptoMeter paid flow: %s", "enabled" if os.getenv("CRYPTOMETER_PAID_FLOW","0")=="1" else "disabled")
 
 async def startup_diagnostics() -> None:
