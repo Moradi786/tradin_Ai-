@@ -1,0 +1,19 @@
+name: V99 OKX universe audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-okx-universe-audit.yml'
+      - 'tests/v99_okx_universe_audit.py'
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=. python tests/v99_okx_universe_audit.py
