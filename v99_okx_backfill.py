@@ -14,7 +14,7 @@ def download(symbol,start,factor):
         url=f"https://static.okx.com/cdn/okex/traderecords/trades/daily/{date:%Y%m%d}/{inst}-trades-{date}.zip"
         with tempfile.TemporaryFile() as tmp:
             with urllib.request.urlopen(url,timeout=30) as response:
-                remaining=128*1024*1024
+                remaining=256*1024*1024
                 while True:
                     chunk=response.read(65536)
                     if not chunk: break
@@ -23,7 +23,8 @@ def download(symbol,start,factor):
                     tmp.write(chunk)
             with zipfile.ZipFile(tmp) as z:
                 names=[n for n in z.infolist() if n.filename.lower().endswith(".csv")]
-                if len(names)!=1 or names[0].file_size>512*1024*1024: raise ValueError("archive size or schema")
+                if len(names)!=1: raise ValueError("archive CSV count")
+                if names[0].file_size>2*1024*1024*1024: raise ValueError(f"archive uncompressed size {names[0].file_size}")
                 with z.open(names[0]) as raw:
                     part=aggregate(io.TextIOWrapper(raw,encoding="utf-8-sig"),inst,start,start+86400,factor)
                 if totals.keys() & part.keys(): raise ValueError("overlapping archive minutes")
