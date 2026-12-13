@@ -1,0 +1,18 @@
+name: V99 OKX archive audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-okx-archive-audit.yml'
+      - 'tests/v99_okx_archive_probe.py'
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python tests/v99_okx_archive_probe.py
