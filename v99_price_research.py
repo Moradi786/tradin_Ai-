@@ -18,6 +18,7 @@ async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_price_research (source TEXT,symbol TEXT,setup_time INTEGER,side INTEGER,model TEXT,PRIMARY KEY(source,symbol,setup_time,side,model))") is None: return
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_delta_research (source TEXT NOT NULL,symbol TEXT NOT NULL,minute INTEGER NOT NULL,quote REAL NOT NULL,delta REAL NOT NULL,trades INTEGER NOT NULL,certified INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(source,symbol,minute))") is None: return
     if await tracker._execute('CREATE TABLE IF NOT EXISTS v99_fallback_research(source TEXT,symbol TEXT,model TEXT,setup_time INTEGER,reference REAL,stop REAL,PRIMARY KEY(source,symbol,model,setup_time))') is None: return
+    if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_fallback_health(source TEXT,symbol TEXT,window_end INTEGER,observed INTEGER,price_minutes INTEGER,flow_minutes INTEGER,research_ready INTEGER,signal_ready INTEGER,PRIMARY KEY(source,symbol))") is None: return
     cache={}
     multipliers={}
     instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
@@ -111,7 +112,9 @@ async def structure(symbols,cache):
                     except Exception:
                         log.exception("V99 venue unavailable %s %s",symbol,venue)
                         continue
-                    if not source: continue
+                    if not source:
+                        await tracker._execute("INSERT OR REPLACE INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?)",[venue,symbol,end,int(time.time()),0,0,0,0])
+                        continue
                     args=[symbol,end-1260*60,end]
                     flow=await tracker._execute("SELECT minute,quote,delta,certified FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",[source,*args])
                     if flow is None: continue
@@ -122,7 +125,9 @@ async def structure(symbols,cache):
                         archive=[]
                     if archive is None: continue
                     selected,prices,delta=choose({source:(rows,archive,[r[:3] for r in flow])},end)
-                    log.info("V99 fallback %s %s complete research=%s",symbol,source,bool(selected))
+                    observed_minutes=len({r[0] for r in archive}|{r[0] for r in flow})
+                    await tracker._execute("INSERT OR REPLACE INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?)",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
+                    log.info("V99 fallback %s %s complete research=%s minutes=%s/1260 signal_ready=False",symbol,source,bool(selected),observed_minutes)
                     if not selected: continue
                     if validate(_cache.get(symbol,[]),end): break
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
