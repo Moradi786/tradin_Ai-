@@ -107,6 +107,7 @@ async def scan(symbol):
                 old=archived
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
+                if _persist: await v99_history_store.save(symbol,old)
                 log.info("V99 archive %s: %s candles",symbol,len(old))
         # Extend stale archive prefixes when another UTC day becomes available.
         if old and old[-1][0]+60 < end//86400*86400:
@@ -116,6 +117,7 @@ async def scan(symbol):
                 old=[x for x in old+extra if x[0]>=start]
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
+                if _persist: await v99_history_store.save(symbol,old)
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end:
             data=old
         elif old and old[0][0]<=start and start<old[-1][0]+60<=end:
@@ -134,7 +136,7 @@ async def scan(symbol):
         if any(x[0]!=data[0][0]+60*i for i,x in enumerate(data)): return
         _cache[symbol]=data
         await asyncio.to_thread(save_cache,symbol,data)
-        if _persist and len(data)==18000 and data[-1][0]+60==end:
+        if _persist:
             await v99_history_store.save(symbol,data)
         log.info("V99 %s cache %s/18000",symbol,len(data))
         if len(data)!=18000 or data[0][0]!=start or data[-1][0]+60!=end: return
