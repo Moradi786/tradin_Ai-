@@ -115,8 +115,9 @@ async def scan(symbol):
                 old=[x for x in old+extra if x[0]>=start]
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
-        if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end: return
-        if old and old[0][0]<=start and start<old[-1][0]+60<=end:
+        if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end:
+            data=old
+        elif old and old[0][0]<=start and start<old[-1][0]+60<=end:
             new=v99_stream.contiguous(symbol,old[-1][0]+60,end)
             cursor=old[-1][0]+60+60*len(new)
             if cursor<end and not core.binance_blocked():
@@ -128,6 +129,7 @@ async def scan(symbol):
             if core.binance_blocked(): return
             data=await history(symbol,start,end,max_pages=2)
         if not data: return
+        if any(x[0]!=data[0][0]+60*i for i,x in enumerate(data)): return
         _cache[symbol]=data
         await asyncio.to_thread(save_cache,symbol,data)
         if _persist and len(data)==18000 and data[-1][0]+60==end:
