@@ -3,12 +3,16 @@ import csv,math
 def aggregate(stream,inst,start,end,factor):
     if not math.isfinite(factor) or factor<=0: raise ValueError("invalid factor")
     totals={}
-    seen=set()
+    previous_id=None
+    direction=0
     for row in csv.DictReader(stream):
         if row["instrument_name"]!=inst: raise ValueError("wrong instrument")
-        ident=row["trade_id"]
-        if not ident or ident in seen: raise ValueError("duplicate or absent trade ID")
-        seen.add(ident)
+        ident=int(row["trade_id"])
+        if previous_id is not None:
+            step=1 if ident>previous_id else -1 if ident<previous_id else 0
+            if not step or (direction and step!=direction): raise ValueError("duplicate or nonmonotonic trade ID")
+            direction=step
+        previous_id=ident
         t=int(row["created_time"])
         p=float(row["price"]); size=float(row["size"])
         side=row["side"]
