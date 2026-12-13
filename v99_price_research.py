@@ -86,7 +86,11 @@ async def structure(symbols,cache):
                     log.info("V99 preferred Binance complete %s",symbol)
                     continue
                 for venue in ("okx","bybit"):
-                    source,rows=await price_window(symbol,end-300*3600,end,cache,(venue,))
+                    try:
+                        source,rows=await price_window(symbol,end-300*3600,end,cache,(venue,))
+                    except Exception:
+                        log.exception("V99 venue unavailable %s %s",symbol,venue)
+                        continue
                     if not source: continue
                     args=[symbol,end-1260*60,end]
                     flow=await tracker._execute("SELECT minute,quote,delta,certified FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",[source,*args])
@@ -100,10 +104,14 @@ async def structure(symbols,cache):
                     selected,prices,delta=choose({source:(rows,archive,[r[:3] for r in flow])},end)
                     log.info("V99 fallback %s %s complete research=%s",symbol,source,bool(selected))
                     if not selected: continue
+                    if validate(_cache.get(symbol,[]),end): break
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
                         await tracker._execute("INSERT OR IGNORE INTO v99_fallback_research VALUES(?,?,?,?,?,?)",[selected,symbol,m,t,ref,stop])
                         from v99_derivatives import record
-                        await record(selected,symbol,m,t)
+                        try:
+                            await record(selected,symbol,m,t)
+                        except Exception:
+                            log.exception("V99 derivative context unavailable %s %s",selected,symbol)
                     break
             except Exception:
                 log.exception("V99 fallback research failed: %s",symbol)
