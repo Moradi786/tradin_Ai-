@@ -1115,6 +1115,34 @@ async def coinalyze_oi(symbol: str) -> Optional[dict]:
         log.info("Coinalyze OI verified response: %s",symbol)
         return {"current":last,"change_pct":(last-first)/first*100,"candles":len(history),"period":OI_PERIOD,"source":"coinalyze"}
 
+_coinalyze_extra_cache={}
+async def coinalyze_derivatives(symbol: str) -> dict:
+    """Optional independent context; never fabricate missing funding or liquidations."""
+    if not COINALYZE_API_KEY: return {}
+    now=int(time.time())
+    cached=_coinalyze_extra_cache.get(symbol)
+    if cached and now-cached[0]<900: return cached[1]
+    if symbol not in _coinalyze_markets:
+        await coinalyze_oi(symbol)
+    market=_coinalyze_markets.get(symbol)
+    if not market: return {}
+    result={}
+    async with _coinalyze_lock:
+        headers={"api_key":COINALYZE_API_KEY}
+        await asyncio.sleep(2)
+        rates=await http_get("https://api.coinalyze.net/v1/funding-rate",{"symbols":market},headers)
+        if isinstance(rates,list) and rates and rates[0].get("value") is not None and now-num(rates[0].get("update"))<3600 and num(rates[0].get("update"))>0:
+            result["funding_pct"]=num(rates[0]["value"])
+        await asyncio.sleep(2)
+        liq=await http_get("https://api.coinalyze.net/v1/liquidation-history",{"symbols":market,"interval":"1hour","from":now-10800,"to":now,"convert_to_usd":"true"},headers)
+        if isinstance(liq,list) and liq:
+            closed=[x for x in liq[0].get("history",[]) if num(x.get("t"))+3600<=now and now-num(x.get("t"))<=7200 and x.get("l") is not None and x.get("s") is not None]
+            if closed:
+                row=max(closed,key=lambda x:num(x["t"]))
+                result.update(liquidated_long_usd=num(row["l"]),liquidated_short_usd=num(row["s"]))
+        _coinalyze_extra_cache[symbol]=(now,result)
+    return result
+
 # ============================================================
 # OKX (fallback جریان پول — taker buy/sell رایگان)
 # ============================================================
