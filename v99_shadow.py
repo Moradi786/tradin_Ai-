@@ -24,6 +24,7 @@ async def init():
     PRIMARY KEY(symbol,model,setup_time))""") is not None
     if _ready and os.getenv("V99_PERSIST_HISTORY","0")=="1":
         _persist=await v99_history_store.init()
+    log.info('V99 Turso history enabled=%s ready=%s',os.getenv('V99_PERSIST_HISTORY','0'),_persist)
 
 def detect(rows,flow):
     bars=aggregate(rows,3600)
@@ -118,6 +119,7 @@ async def scan(symbol):
                 _cache[symbol]=old
                 await asyncio.to_thread(save_cache,symbol,old)
                 if _persist: await v99_history_store.save(symbol,old)
+        if old and _persist: await v99_history_store.save(symbol,old)
         if old and len(old)==18000 and old[0][0]==start and old[-1][0]+60==end:
             data=old
         elif old and old[0][0]<=start and start<old[-1][0]+60<=end:
