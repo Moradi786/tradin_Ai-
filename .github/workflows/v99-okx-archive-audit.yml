@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/v99-okx-archive-audit.yml'
       - 'tests/v99_okx_archive_probe.py'
+      - 'tests/test_v99_okx_backfill.py'
+      - 'v99_okx_backfill.py'
+      - 'v99_okx_archive.py'
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -17,4 +20,5 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: PYTHONPATH=. python -m unittest discover -s tests -p test_v99_okx_archive.py
+      - run: PYTHONPATH=. python -m unittest discover -s tests -p test_v99_okx_backfill.py
       - run: PYTHONPATH=. python tests/v99_okx_archive_probe.py
