@@ -102,6 +102,8 @@ async def structure(symbols,cache):
                     if not selected: continue
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
                         await tracker._execute("INSERT OR IGNORE INTO v99_fallback_research VALUES(?,?,?,?,?,?)",[selected,symbol,m,t,ref,stop])
+                        from v99_derivatives import record
+                        await record(selected,symbol,m,t)
                     break
             except Exception:
                 log.exception("V99 fallback research failed: %s",symbol)
