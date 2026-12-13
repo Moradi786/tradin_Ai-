@@ -295,7 +295,7 @@ async def _handle_callback(query: dict) -> None:
 
     if action == "v99_stats":
         rows = await v99_shadow.stats()
-        await _send(chat_id, "V9.9 PAPER\n" + ("\n".join(str(x) for x in rows) if rows else "No results"), MENU_BUTTONS)
+        await _send(chat_id, "V9.9 PAPER\n" + v99_shadow.status_text() + "\n\n" + ("\n".join(str(x) for x in rows) if rows else ("خطای دریافت آمار یا موتور غیرفعال" if rows is None else "هنوز معامله آزمایشی ثبت نشده")), MENU_BUTTONS)
     elif action == "stats_24h":
         stats, pending = await tracker.get_stats(now - 24 * 3600)
         await _send(chat_id, stats_text("📊 آمار ۲۴ ساعت گذشته",
