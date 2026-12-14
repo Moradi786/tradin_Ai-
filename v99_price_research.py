@@ -202,7 +202,9 @@ async def structure(symbols,cache):
                     log.info("V99 fallback %s %s complete research=%s minutes=%s/1260 signal_ready=False",symbol,source,bool(selected),observed_minutes)
                     if not selected: continue
                     if preferred or validate(_cache.get(symbol,[]),end): continue
+                    from v99_signal_registry import register
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
+                        await register(selected,symbol,m,t,ref,stop)
                         await tracker._execute("INSERT OR IGNORE INTO v99_fallback_research VALUES(?,?,?,?,?,?)",[selected,symbol,m,t,ref,stop])
                         from v99_derivatives import record
                         try:
