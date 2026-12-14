@@ -174,8 +174,10 @@ async def structure(symbols,cache):
             try:
                 if validate(_cache.get(symbol,[]),end):
                     log.info("V99 preferred Binance complete %s",symbol)
-                    continue
+                preferred=validate(_cache.get(symbol,[]),end)
                 for venue in ("okx","bybit"):
+                    # Keep standby prices warm even when the primary is healthy.
+                    await asyncio.sleep(2)
                     try:
                         source,rows=await price_window(symbol,end-300*3600,end,cache,(venue,))
                     except Exception:
@@ -199,7 +201,7 @@ async def structure(symbols,cache):
                     await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=excluded.research_ready,signal_ready=excluded.signal_ready WHERE excluded.window_end>=v99_fallback_health.window_end",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
                     log.info("V99 fallback %s %s complete research=%s minutes=%s/1260 signal_ready=False",symbol,source,bool(selected),observed_minutes)
                     if not selected: continue
-                    if validate(_cache.get(symbol,[]),end): break
+                    if preferred or validate(_cache.get(symbol,[]),end): continue
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
                         await tracker._execute("INSERT OR IGNORE INTO v99_fallback_research VALUES(?,?,?,?,?,?)",[selected,symbol,m,t,ref,stop])
                         from v99_derivatives import record
@@ -207,7 +209,7 @@ async def structure(symbols,cache):
                             await record(selected,symbol,m,t)
                         except Exception:
                             log.exception("V99 derivative context unavailable %s %s",selected,symbol)
-                    break
+                    preferred=True
             except Exception:
                 log.exception("V99 fallback research failed: %s",symbol)
             finally:
