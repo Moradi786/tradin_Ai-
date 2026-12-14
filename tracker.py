@@ -79,12 +79,20 @@ def _arg(value) -> dict:
     return {"type": "text", "value": str(value)}
 
 
+_db_usage={"requests":0,"errors":0,"rows_read":0,"rows_written":0,"reported":0}
+_db_usage_log_at=0.0
+
+def db_usage():
+    return dict(_db_usage)
+
 async def _execute(sql: str, args: Optional[list] = None):
     """اجرای یک statement و برگرداندن ردیف‌ها (لیست لیستی)."""
     stmt = {"sql": sql}
     if args:
         stmt["args"] = [_arg(a) for a in args]
 
+    global _db_usage_log_at
+    _db_usage["requests"]+=1
     data = await http_post(
         f"{_base_url()}/v2/pipeline",
         {"requests": [{"type": "execute", "stmt": stmt},
@@ -95,6 +103,7 @@ async def _execute(sql: str, args: Optional[list] = None):
         },
     )
     if not data:
+        _db_usage['errors']+=1
         return None
 
     try:
@@ -102,7 +111,15 @@ async def _execute(sql: str, args: Optional[list] = None):
         if result.get("type") != "ok":
             log.warning("Turso error: %s", result.get("error"))
             return None
-        rows = result["response"]["result"].get("rows", [])
+        stats=result["response"]["result"]
+        for key in ("rows_read","rows_written"):
+            try: _db_usage[key]+=max(0,int(stats.get(key,0)))
+            except (TypeError,ValueError): pass
+        if "rows_read" in stats and "rows_written" in stats: _db_usage["reported"]+=1
+        if time.monotonic()-_db_usage_log_at>=300:
+            _db_usage_log_at=time.monotonic()
+            log.info("Turso process usage: %s",db_usage())
+        rows = stats.get("rows", [])
         return [[cell.get("value") for cell in row] for row in rows]
     except (KeyError, IndexError, TypeError, AttributeError) as e:
         log.warning("Turso parse error: %s", e)
