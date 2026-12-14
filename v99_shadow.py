@@ -220,6 +220,8 @@ async def worker():
         alternatives.append(asyncio.create_task(v99_price_research.run([s+"USDT" for s in sorted(SYMBOLS)])))
     if alternatives and os.getenv("V99_STORE_SAMPLES","0")=="1":
         alternatives.append(asyncio.create_task(v99_flow_store.run()))
+    from v99_runtime import run as runtime_heartbeat
+    alternatives.append(asyncio.create_task(runtime_heartbeat()))
     try:
         await scan_loop()
     finally:
