@@ -1,0 +1,28 @@
+name: V99 annual backtest
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-year.yml'
+      - 'tests/v99_year_backtest.py'
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTC, ETH, SOL, BCH, BNB, XRP, ADA, DOGE, LINK, LTC, AVAX, DOT, TRX, ATOM, ETC, NEAR, FIL, APT, OP, ARB]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=. python tests/v99_year_backtest.py ${{ matrix.symbol }}USDT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.symbol }}
+          path: '*USDT.json'
