@@ -3,7 +3,7 @@ import asyncio,datetime,io,logging,re,shutil,tempfile,time,urllib.request,urllib
 import tracker,core
 from v99_okx_archive import aggregate,reconcile
 from v99_okx_history import history
-from v99_pressure import paused
+from v99_pressure import paused,archive_lock
 log=logging.getLogger(__name__)
 def download(symbol,start,factor):
     if not re.fullmatch(r"[A-Z0-9]+USDT",symbol) or start%86400: raise ValueError("invalid request")
@@ -35,7 +35,9 @@ async def backfill(symbol,day,factor):
     if paused(): return False
     candles=await history(symbol,day,day+86400,max_pages=6)
     if len(candles)!=1440: return False
-    totals=await asyncio.to_thread(download,symbol,day,factor)
+    async with archive_lock:
+        if paused(): return False
+        totals=await asyncio.to_thread(download,symbol,day,factor)
     rows=reconcile(totals,candles,day,day+86400)
     if rows is None: return False
     # Separate provenance; never overwrite live observations or certify signal inputs.
