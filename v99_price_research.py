@@ -56,7 +56,7 @@ async def run(symbols):
                         rows=await fetch(symbol,end-360,end,max_pages=1)
                         existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-360,end])
                         if existing is None: continue
-                        saved={r[0] for r in existing}
+                        saved={int(r[0]) for r in existing}
                         missing=[]
                         for row in rows:
                             if row[0] in saved: continue
@@ -88,11 +88,11 @@ async def run(symbols):
                             args=[source,symbol,end-1260*60,end]
                             live=await tracker._execute("SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",args)
                             if live is None: continue
-                            minutes={r[0] for r in live}
+                            minutes={int(r[0]) for r in live}
                             if source=="okx" and os.getenv("V99_OKX_ARCHIVE_BACKFILL","0")=="1":
                                 archive=await tracker._execute("SELECT minute FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?",args[1:])
                                 if archive is None: continue
-                                minutes.update(r[0] for r in archive)
+                                minutes.update(int(r[0]) for r in archive)
                             flow_count=len(minutes)
                         # Preserve a completed research assessment for the same window.
                         await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=0,signal_ready=0 WHERE v99_fallback_health.window_end<excluded.window_end OR (v99_fallback_health.window_end=excluded.window_end AND v99_fallback_health.research_ready=0)",[source,symbol,end,int(time.time()),price_count,flow_count,0,0])
@@ -172,6 +172,8 @@ async def structure(symbols,cache):
                     elif source=="bybit":
                         archive=[]
                     if archive is None: continue
+                    archive=[(int(r[0]),float(r[1]),float(r[2])) for r in archive]
+                    flow=[(int(r[0]),float(r[1]),float(r[2]),int(r[3])) for r in flow]
                     selected,prices,delta=choose({source:(rows,archive,[r[:3] for r in flow])},end)
                     observed_minutes=len({r[0] for r in archive}|{r[0] for r in flow})
                     await tracker._execute("INSERT OR REPLACE INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?)",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
