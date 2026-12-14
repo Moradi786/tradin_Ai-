@@ -71,8 +71,36 @@ async def run(symbols):
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
             await asyncio.sleep(max(1,cycle+60-time.time()))
+    async def report_health():
+        # Independent coverage reporting; never certify research samples.
+        from v99_shadow import _cache
+        while True:
+            end=int(time.time()//3600)*3600
+            for symbol in symbols:
+                try:
+                    for source in ("binance","okx","bybit"):
+                        rows=_cache.get(symbol,[]) if source=="binance" else cache.get((source,symbol),[])
+                        price_count=len({r[0] for r in rows if end-18000*60<=r[0]<end})
+                        if source=="binance":
+                            flow_count=len({r[0] for r in rows if end-1260*60<=r[0]<end and len(r)==7 and r[6] is not None})
+                        else:
+                            args=[source,symbol,end-1260*60,end]
+                            live=await tracker._execute("SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",args)
+                            if live is None: continue
+                            minutes={r[0] for r in live}
+                            if source=="okx" and os.getenv("V99_OKX_ARCHIVE_BACKFILL","0")=="1":
+                                archive=await tracker._execute("SELECT minute FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?",args[1:])
+                                if archive is None: continue
+                                minutes.update(r[0] for r in archive)
+                            flow_count=len(minutes)
+                        # Preserve a completed research assessment for the same window.
+                        await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=0,signal_ready=0 WHERE v99_fallback_health.window_end<excluded.window_end OR (v99_fallback_health.window_end=excluded.window_end AND v99_fallback_health.research_ready=0)",[source,symbol,end,int(time.time()),price_count,flow_count,0,0])
+                except Exception:
+                    log.exception("V99 coverage reporting failed: %s",symbol)
+                await asyncio.sleep(0.5)
+            await asyncio.sleep(300)
     collector=asyncio.create_task(collect())
-    tasks=[collector,asyncio.create_task(recover_missing())]
+    tasks=[collector,asyncio.create_task(recover_missing()),asyncio.create_task(report_health())]
     if os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
         tasks.append(asyncio.create_task(v99_okx_backfill.run(symbols)))
     if os.getenv('V99_ARCHIVE_BACKFILL','0')=='1':
