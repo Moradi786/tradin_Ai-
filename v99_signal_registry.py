@@ -12,4 +12,11 @@ async def register(source,symbol,model,setup_time,reference,stop):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_signal_registry(symbol TEXT,model TEXT,setup_time INTEGER,source TEXT,observed INTEGER,reference REAL,stop REAL,PRIMARY KEY(symbol,model,setup_time))") is None:
         return False
     rows=await tracker._execute("INSERT INTO v99_signal_registry VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol,model,setup_time) DO NOTHING RETURNING source",[symbol,model,setup_time,source,int(time.time()),reference,stop])
-    return bool(rows)
+    if not rows: return False
+    try:
+        from v99_signal_preview import prepare
+        await prepare(source,symbol,model,setup_time,reference,stop)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('V99 preview failed: %s %s',symbol,model)
+    return True
