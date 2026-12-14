@@ -31,11 +31,20 @@ async def run(symbols):
         except (KeyError,ValueError,TypeError): continue
     recovery_queue=asyncio.Queue(maxsize=40)
     queued=set()
+    retry_after={}
+    failures={}
     async def recover_missing():
         while True:
             symbol,missing,factor=await recovery_queue.get()
             try:
-                recovered=await v99_okx_recent.recover(symbol,missing,factor,max_pages=20)
+                # Refresh stale queued work; newest missing minutes are reachable first.
+                now=int(time.time()//60)*60
+                missing=[r for r in missing if now-1800<=r[0]<now]
+                if not missing: continue
+                budget=40 if symbol in ('BTCUSDT','ETHUSDT') else 20
+                recovered=await v99_okx_recent.recover(symbol,missing,factor,max_pages=budget)
+                failures[symbol]=0 if recovered else min(5,failures.get(symbol,0)+1)
+                retry_after[symbol]=time.monotonic()+min(300,15*2**failures[symbol])
                 log.info('V99 OKX recovery %s recovered=%s requested=%s',symbol,len(recovered),len(missing))
                 for minute,result in recovered:
                     await tracker._execute('INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)',['okx',symbol,minute,result['quote'],result['delta'],result['trades'],0])
@@ -74,8 +83,8 @@ async def run(symbols):
                                 log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
                             else: missing.append(row)
                         if source=="okx" and missing and os.getenv("V99_OKX_RECENT_RECOVERY","0")=="1":
-                            if symbol not in queued and not recovery_queue.full():
-                                recovery_queue.put_nowait((symbol,sorted(missing,key=lambda r:r[0])[-30:],factor))
+                            if symbol not in queued and not recovery_queue.full() and time.monotonic()>=retry_after.get(symbol,0):
+                                recovery_queue.put_nowait((symbol,sorted(missing,key=lambda r:r[0])[-3:],factor))
                                 queued.add(symbol)
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
