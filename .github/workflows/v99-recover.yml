@@ -1,0 +1,36 @@
+name: V99 recover portfolio
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths: ['.github/workflows/v99-recover.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49310948220
+          pattern: result-*
+          path: results
+      - run: |
+          test "$(find results -name '*.json' | wc -l)" -eq 59
+          PYTHONPATH=. python tests/v99_three_year.py ARBUSDT 2023
+          mv ARBUSDT-2023.json results/
+          PYTHONPATH=.:tests python tests/v99_portfolio_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-portfolio
+          path: |
+            portfolio.json
+            results/ARBUSDT-2023.json
