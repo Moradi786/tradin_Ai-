@@ -1,5 +1,5 @@
 """Opt-in OKX historical research, isolated from certified live signal inputs."""
-import asyncio,datetime,io,logging,re,shutil,tempfile,time,urllib.request,zipfile
+import asyncio,datetime,io,logging,re,shutil,tempfile,time,urllib.request,urllib.error,zipfile
 import tracker,core
 from v99_okx_archive import aggregate,reconcile
 from v99_okx_history import history
@@ -44,10 +44,12 @@ async def backfill(symbol,day,factor):
         if await tracker._execute(sql,params) is None: return False
     return True
 async def run(symbols):
+    retry_after={}
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_okx_archive_minutes(symbol TEXT,minute INTEGER,quote REAL,delta REAL,trades INTEGER,PRIMARY KEY(symbol,minute))") is None: return
     while True:
         latest=int(time.time()//86400)*86400-86400
         days=[latest-i*86400 for i in range(14)]
+        retry_after={k:v for k,v in retry_after.items() if k[1] in days and v>time.monotonic()}
         data=await core.http_get("https://www.okx.com/api/v5/public/instruments",{"instType":"SWAP"})
         factors={}
         for x in (data or {}).get("data",[]):
@@ -62,8 +64,18 @@ async def run(symbols):
                 for day in days:
                     count=await tracker._execute("SELECT COUNT(*) FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?",[symbol,day,day+86400])
                     if count and int(count[0][0])==1440: continue
+                    key=(symbol,day)
+                    if retry_after.get(key,0)>time.monotonic(): continue
                     try:
                         ok=await backfill(symbol,day,factors[symbol])
+                    except urllib.error.HTTPError as exc:
+                        if exc.code==404:
+                            retry_after[key]=time.monotonic()+3600
+                            log.info("V99 OKX archive not published or unavailable %s day=%s; retry later",symbol,day)
+                        else:
+                            retry_after[key]=time.monotonic()+3600
+                            log.warning("V99 OKX archive HTTP %s %s day=%s",exc.code,symbol,day)
+                        ok=False
                     except Exception:
                         log.exception("V99 OKX archive day unavailable: %s %s",symbol,day)
                         ok=False
