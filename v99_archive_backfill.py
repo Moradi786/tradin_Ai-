@@ -3,9 +3,11 @@ import asyncio,logging,time,math
 import tracker
 from v99_bybit_archive import download_day
 from v99_bybit_history import history
+from v99_pressure import paused
 log=logging.getLogger(__name__)
 
 async def backfill(symbol,day):
+    if paused(): return False
     candles=await history(symbol,day,day+86400,max_pages=2)
     if len(candles)!=1440 or any(r[0]!=day+i*60 for i,r in enumerate(candles)):
         log.warning('V99 archive validation unavailable: %s day=%s candles=%s',symbol,day,len(candles))
@@ -31,6 +33,10 @@ async def backfill(symbol,day):
 async def run(symbols):
     retry={}
     while True:
+        if paused():
+            log.warning('V99 archive deferred: memory pressure')
+            await asyncio.sleep(60)
+            continue
         today=int(time.time()//86400)*86400
         days=[today-86400,today-172800]
         retry={k:v for k,v in retry.items() if k[1] in days}
