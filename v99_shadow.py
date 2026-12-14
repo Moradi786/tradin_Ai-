@@ -206,6 +206,8 @@ async def check_pending():
 
 async def worker():
     if not _ready: return
+    from v99_delivery import init as init_delivery
+    if not await init_delivery(): log.warning('V99 delivery audit table unavailable; sending disabled')
     stream=asyncio.create_task(v99_stream.run([s+"USDT" for s in sorted(SYMBOLS)]))
     alternatives=[asyncio.create_task(v99_alt_stream.run(s,[b+"USDT" for b in sorted(SYMBOLS)])) for s in ("bybit","okx")] if os.getenv("V99_ALT_RESEARCH","0")=="1" else []
     if os.getenv("V99_OKX_STRUCTURE","0")=="1":
