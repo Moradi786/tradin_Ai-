@@ -1,12 +1,29 @@
 """Strict same-venue research CVD window; never promotes uncertified inputs."""
 import math
+
 def build(candles,archive,live,end,count=1260):
+    try:
+        return _build(candles,archive,live,end,count)
+    except (TypeError,ValueError,IndexError,OverflowError):
+        return None
+
+def _build(candles,archive,live,end,count):
+    if type(end) is not int or end%60 or type(count) is not int or count<=0:
+        return None
     start=end-count*60
-    prices={r[0]:r for r in candles if start<=r[0]<end}
+    prices={}
+    for r in candles:
+        t=r[0]
+        if not start<=t<end: continue
+        if t%60 or t in prices: return None
+        prices[t]=r
     values={}
     for rows in (archive,live):
         seen=set()
         for t,q,d in rows:
+            if isinstance(t,str): t=int(t)
+            if isinstance(q,str): q=float(q)
+            if isinstance(d,str): d=float(d)
             if not start<=t<end: continue
             if t%60 or t in seen or not all(math.isfinite(x) for x in (q,d)) or q<0 or abs(d)>q: return None
             seen.add(t)
@@ -21,5 +38,6 @@ def build(candles,archive,live,end,count=1260):
         q,d=values[t]; v=prices[t][5]
         if not math.isfinite(v) or v<0 or abs(q-v)>max(1e-8,v*.001): return None
         cvd+=d
+        if not math.isfinite(cvd): return None
         result.append((t,q,d,cvd))
     return result
