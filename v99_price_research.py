@@ -33,6 +33,10 @@ async def run(symbols):
     queued=set()
     retry_after={}
     failures={}
+    async def gap_priority():
+        now=int(time.time()//60)*60
+        rows=await tracker._execute("SELECT start_ts,end_ts FROM v99_runtime_gaps WHERE end_ts>=? ORDER BY end_ts DESC LIMIT 10",[now-1800])
+        return [(max(now-1800,int(a)//60*60),min(now,(int(b)+59)//60*60)) for a,b in (rows or [])]
     async def recover_missing():
         while True:
             symbol,missing,factor=await recovery_queue.get()
@@ -57,6 +61,7 @@ async def run(symbols):
     async def collect():
         while True:
             cycle=int(time.time()//60)*60
+            gaps=await gap_priority()
             for symbol in symbols:
                 end=int(time.time()//60)*60
                 try:
@@ -84,7 +89,9 @@ async def run(symbols):
                             else: missing.append(row)
                         if source=="okx" and missing and os.getenv("V99_OKX_RECENT_RECOVERY","0")=="1":
                             if symbol not in queued and not recovery_queue.full() and time.monotonic()>=retry_after.get(symbol,0):
-                                recovery_queue.put_nowait((symbol,sorted(missing,key=lambda r:r[0])[-3:],factor))
+                                # Prioritize reachable outage minutes, retaining a bounded batch.
+                                ranked=sorted(missing,key=lambda r:(any(a<=r[0]<b for a,b in gaps),r[0]),reverse=True)
+                                recovery_queue.put_nowait((symbol,ranked[:3],factor))
                                 queued.add(symbol)
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
