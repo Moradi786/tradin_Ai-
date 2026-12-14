@@ -21,25 +21,33 @@ async def backfill(symbol,day):
         if not all(math.isfinite(x) for x in (quote,delta)) or abs(delta)>quote or abs(quote-candle[5])>max(1e-8,candle[5]*.001):
             return False
         rows.append((minute,quote,delta,count))
-    for minute,quote,delta,count in rows:
-        result=await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",["bybit",symbol,minute,quote,delta,count,0])
+    for i in range(0,len(rows),50):
+        batch=rows[i:i+50]
+        args=[x for minute,quote,delta,count in batch for x in ('bybit',symbol,minute,quote,delta,count,0)]
+        result=await tracker._execute('INSERT OR IGNORE INTO v99_delta_research VALUES '+','.join(['(?,?,?,?,?,?,?)']*len(batch)),args)
         if result is None: return False
     return True
 
 async def run(symbols):
+    retry={}
     while True:
-        day=int(time.time()//86400)*86400-86400
+        today=int(time.time()//86400)*86400
+        days=[today-86400,today-172800]
+        retry={k:v for k,v in retry.items() if k[1] in days}
         for symbol in symbols:
-            try:
-                existing=await tracker._execute("SELECT COUNT(*) FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",["bybit",symbol,day,day+86400])
-                if existing and int(existing[0][0])==1440: continue
-                ok=await backfill(symbol,day)
-                log.info("V99 Bybit archive %s day=%s reconciled=%s",symbol,day,ok)
-                if not ok:
-                    # Avoid repeatedly requesting all symbols when validation is unavailable.
-                    break
-            except Exception:
-                log.exception("V99 archive backfill failed: %s",symbol)
-            finally:
-                await asyncio.sleep(30)
-        await asyncio.sleep(21600)
+            for day in days:
+                if time.monotonic()<retry.get((symbol,day),0): continue
+                try:
+                    existing=await tracker._execute("SELECT COUNT(*) FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",["bybit",symbol,day,day+86400])
+                    if existing is None: continue
+                    if int(existing[0][0])==1440: continue
+                    ok=await backfill(symbol,day)
+                    log.info("V99 Bybit archive %s day=%s reconciled=%s",symbol,day,ok)
+                    if not ok: retry[symbol,day]=time.monotonic()+3600
+                    else: break
+                except Exception:
+                    retry[symbol,day]=time.monotonic()+3600
+                    log.warning("V99 Bybit archive unavailable: %s day=%s",symbol,day)
+                finally:
+                    await asyncio.sleep(30)
+        await asyncio.sleep(3600)
