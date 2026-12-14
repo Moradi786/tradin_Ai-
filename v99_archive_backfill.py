@@ -3,7 +3,7 @@ import asyncio,logging,time,math
 import tracker
 from v99_bybit_archive import download_day
 from v99_bybit_history import history
-from v99_pressure import paused
+from v99_pressure import paused,archive_lock
 log=logging.getLogger(__name__)
 
 async def backfill(symbol,day):
@@ -12,7 +12,9 @@ async def backfill(symbol,day):
     if len(candles)!=1440 or any(r[0]!=day+i*60 for i,r in enumerate(candles)):
         log.warning('V99 archive validation unavailable: %s day=%s candles=%s',symbol,day,len(candles))
         return False
-    totals=await asyncio.to_thread(download_day,symbol,day)
+    async with archive_lock:
+        if paused(): return False
+        totals=await asyncio.to_thread(download_day,symbol,day)
     rows=[]
     for candle in candles:
         minute=candle[0]
