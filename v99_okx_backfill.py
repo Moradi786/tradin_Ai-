@@ -17,10 +17,6 @@ def download(symbol,start,factor):
             with urllib.request.urlopen(url,timeout=30) as response:
                 remaining=256*1024*1024
                 while True:
-        if paused():
-            log.warning('V99 archive deferred: memory pressure')
-            await asyncio.sleep(60)
-            continue
                     chunk=response.read(65536)
                     if not chunk: break
                     remaining-=len(chunk)
@@ -53,6 +49,9 @@ async def run(symbols):
     retry_after={}
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_okx_archive_minutes(symbol TEXT,minute INTEGER,quote REAL,delta REAL,trades INTEGER,PRIMARY KEY(symbol,minute))") is None: return
     while True:
+        if paused():
+            await asyncio.sleep(60)
+            continue
         latest=int(time.time()//86400)*86400-86400
         days=[latest-i*86400 for i in range(14)]
         retry_after={k:v for k,v in retry_after.items() if k[1] in days and v>time.monotonic()}
