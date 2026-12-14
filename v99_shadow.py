@@ -154,9 +154,15 @@ async def scan(symbol):
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
             if pending is None or not pending or int(pending[0][0])>0: continue
-            await register('binance',symbol,m,t,ref,stop)
+            registered=await register('binance',symbol,m,t,ref,stop)
             observed=int(time.time())
             await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
+            if registered:
+                try:
+                    from v99_signal_gate import publish
+                    await publish(symbol,m,t,ref,stop,data)
+                except Exception:
+                    log.exception('V99 delivery gate failed: %s',symbol)
             try:
                 from v99_derivatives import record
                 await record('binance',symbol,m,t)
