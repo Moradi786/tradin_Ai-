@@ -9,7 +9,7 @@ async def deliver(source,symbol,model,setup_time,message,send=None,*,certified=F
     # Only callers with independently certified inputs may request delivery.
     if os.getenv("V99_TELEGRAM","0")!="1" or certified is not True:
         return False
-    if source not in ("binance","okx","bybit") or model not in ("G","F"):
+    if source!="binance" or model not in ("G","F"):
         return False
     if not 0<=time.time()-setup_time<=300 or not message or "آزمایشی" in message:
         return False
@@ -19,6 +19,9 @@ async def deliver(source,symbol,model,setup_time,message,send=None,*,certified=F
     args=[symbol,model,setup_time]
     claim=await tracker._execute("INSERT INTO v99_delivery VALUES(?,?,?,?,?,?,NULL) ON CONFLICT(symbol,model,setup_time) DO NOTHING RETURNING state",[*args,source,"sending",int(time.time())])
     if not claim: return False
+    if not 0<=time.time()-setup_time<=300:
+        await tracker._execute("UPDATE v99_delivery SET state='expired' WHERE symbol=? AND model=? AND setup_time=? AND state='sending'",args)
+        return False
     # A timeout can mean Telegram accepted the message. Never auto-retry an ambiguous send.
     try:
         message_id=await send(message)
