@@ -53,7 +53,7 @@ def features(rows,flow,btc,frame):
 
 
 def main():
-    total=0; mismatches=[]
+    total=0; mismatches=[]; counts={'G':0,'F':0}
     for symbol in ("BTCUSDT","ETHUSDT","SOLUSDT"):
         url=f"https://data.binance.vision/data/futures/um/monthly/klines/{symbol}/1m/{symbol}-1m-2025-11.zip"
         raw=urllib.request.urlopen(url,timeout=90).read()
@@ -78,9 +78,12 @@ def main():
             want=expected.get(t,set())
             got={(m,round(stop,8)) for m,_,_,stop in detect(rows[n-18000:n],flow[n-18000:n])}
             total+=len(want)
+            for model,_ in got: counts[model]+=1
             if want!=got: mismatches.append((symbol,t,sorted(want),sorted(got)))
         print(symbol,"checked",flush=True)
     print("reference setups",total,"mismatches",mismatches,flush=True)
+    print("Actual model counts",counts,flush=True)
+    assert all(counts.values()),"Both models require positive historical cases"
     assert total>0,"No positive reference cases"
     assert not mismatches,"Entry parity failed"
 if __name__=="__main__": main()
