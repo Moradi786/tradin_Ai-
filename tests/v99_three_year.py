@@ -20,7 +20,10 @@ def metrics(values):
     return dict(trades=len(values),net_r=sum(values),win_rate=sum(x>0 for x in values)/len(values) if values else None,profit_factor=gains/losses if losses else None,max_drawdown_r=dd)
 def run(symbol,year):
     rows=[]; funding={}
-    for month in [f"{year-1}-12"]+[f"{year}-{m:02}" for m in range(1,13)]+[f"{year+1}-01"]:
+    months=[f"{year-1}-12"]+[f"{year}-{m:02}" for m in range(1,13)]+[f"{year+1}-01"]
+    if symbol=="ARBUSDT" and year==2023:
+        months=months[3:]  # March listing; never fill pre-listing data
+    for month in months:
         for x in archive(symbol,"klines",month):
             if not x[0].isdigit(): continue
             q=float(x[7]); rows.append((int(x[0])//1000,*map(float,x[1:5]),q,2*float(x[10])-q))
@@ -33,6 +36,8 @@ def run(symbol,year):
     if not funding or any(b[0]-a[0]!=60 for a,b in zip(rows,rows[1:])): raise ValueError("missing data")
     start=int(datetime.datetime(year,1,1,tzinfo=datetime.timezone.utc).timestamp())
     end=int(datetime.datetime(year+1,1,1,tzinfo=datetime.timezone.utc).timestamp())
+    if symbol=="ARBUSDT" and year==2023:
+        start=max(start,((rows[0][0]+18000*60+3599)//3600)*3600)
     if rows[0][0]>start-18000*60 or rows[-1][0]<end+4320*60: raise ValueError("incomplete window")
     if any(b-a>8*3600 for a,b in zip(sorted(funding),sorted(funding)[1:])): raise ValueError("funding gap")
     trades=[]; blocked={}; signals={"G":0,"F":0}; skipped={"G":0,"F":0}
@@ -48,7 +53,7 @@ def run(symbol,year):
             trend=window[-1][4]/window[0][4]-1
             regime="unknown" if trend is None else "bull" if trend>.05 else "bear" if trend<-.05 else "range"
             trades.append(dict(regime=regime,symbol=symbol,model=model,setup=t,settlement=t+4321*60,net_r=outcome[2],funding_r=outcome[4],cost_r=outcome[5],result=outcome[0]))
-    return dict(symbol=symbol,signals=signals,skipped=skipped,trades=trades,metrics={m:metrics([x["net_r"] for x in trades if x["model"]==m]) for m in ("G","F")})
+    return dict(symbol=symbol,coverage_start=start,signals=signals,skipped=skipped,trades=trades,metrics={m:metrics([x["net_r"] for x in trades if x["model"]==m]) for m in ("G","F")})
 if __name__=="__main__":
     symbol=sys.argv[1]
     if symbol[:-4] not in SYMBOLS: raise ValueError("unknown symbol")
