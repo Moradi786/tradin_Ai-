@@ -35,4 +35,4 @@ async def prepare(source,symbol,model,setup_time,reference,stop):
     if message is None: return False
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_signal_previews(symbol TEXT,model TEXT,setup_time INTEGER,source TEXT,observed INTEGER,message TEXT,PRIMARY KEY(symbol,model,setup_time))") is None:
         return False
-    return await tracker._execute("INSERT OR IGNORE INTO v99_signal_previews VALUES(?,?,?,?,?,?)",[symbol,model,setup_time,source,int(time.time()),message]) is not None
+    return await tracker._execute("INSERT INTO v99_signal_previews VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,model,setup_time) DO UPDATE SET source=excluded.source,observed=excluded.observed,message=excluded.message WHERE (CASE excluded.source WHEN 'binance' THEN 0 WHEN 'okx' THEN 1 ELSE 2 END)<(CASE v99_signal_previews.source WHEN 'binance' THEN 0 WHEN 'okx' THEN 1 ELSE 2 END)",[symbol,model,setup_time,source,int(time.time()),message]) is not None
