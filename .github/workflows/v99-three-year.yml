@@ -1,0 +1,48 @@
+name: V99 three-year research
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths:
+      - '.github/workflows/v99-three-year.yml'
+      - 'tests/v99_three_year.py'
+      - 'tests/v99_portfolio_report.py'
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        year: [2023, 2024, 2025]
+        symbol: [BTC, ETH, SOL, BCH, BNB, XRP, ADA, DOGE, LINK, LTC, AVAX, DOT, TRX, ATOM, ETC, NEAR, FIL, APT, OP, ARB]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=. python tests/v99_three_year.py ${{ matrix.symbol }}USDT ${{ matrix.year }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.symbol }}-${{ matrix.year }}
+          path: '*USDT-*.json'
+  portfolio:
+    needs: backtest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - run: PYTHONPATH=.:tests python tests/v99_portfolio_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portfolio
+          path: portfolio.json
