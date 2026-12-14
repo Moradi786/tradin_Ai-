@@ -364,10 +364,40 @@ _market_next = {}
 _market_blocked = {}
 _market_hosts = ("binance", "bybit", "okx", "coingecko", "kucoin", "bitget", "cryptocompare")
 
+_ban_restored=False
+_ban_restore_lock=asyncio.Lock()
+
+async def _restore_binance_ban():
+    global _ban_restored, binance_blocked_until
+    if _ban_restored: return True
+    async with _ban_restore_lock:
+        if _ban_restored: return True
+        import tracker
+        if not tracker.TRACKING_ENABLED:
+            _ban_restored=True
+            return True
+        if await tracker._execute("CREATE TABLE IF NOT EXISTS api_cooldowns(host TEXT PRIMARY KEY,until_ts REAL NOT NULL)") is None:
+            return False
+        rows=await tracker._execute("SELECT until_ts FROM api_cooldowns WHERE host=?",["binance"])
+        if rows is None: return False
+        if rows:
+            binance_blocked_until=max(binance_blocked_until,float(rows[0][0]))
+        _ban_restored=True
+        log.info("Binance persisted cooldown restored; remaining=%ds",max(0,int(binance_blocked_until-time.time())))
+        return True
+
+async def _persist_binance_ban():
+    import tracker
+    if tracker.TRACKING_ENABLED:
+        ok=await tracker._execute("INSERT INTO api_cooldowns VALUES(?,?) ON CONFLICT(host) DO UPDATE SET until_ts=max(api_cooldowns.until_ts,excluded.until_ts)",["binance",float(binance_blocked_until)])
+        if ok is None: log.warning("Binance cooldown persistence failed")
+
 async def _request(method: str, url: str, retries: int = 2, **kwargs):
     host = urlsplit(url).hostname or ""
     if not any(name in host for name in _market_hosts):
         return await _request_raw(method, url, retries, **kwargs)
+    if "binance" in host and not await _restore_binance_ban():
+        return None
     lock = _market_locks.setdefault(host, asyncio.Lock())
     async with lock:
         if time.monotonic() < _market_blocked.get(host, 0):
@@ -416,6 +446,7 @@ async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
                     # بن/ریت‌لیمیت بایننس: اسکن‌ها تا پایان بن متوقف می‌شوند.
                     if response.status in (418, 429) and "binance" in url:
                         _mark_binance_blocked(body)
+                        await _persist_binance_ban()
                     # ریت‌لیمیت OKX: برای مدتی درخواستی به OKX نمی‌رود.
                     if response.status == 429 and "okx.com" in url:
                         _mark_okx_blocked()
