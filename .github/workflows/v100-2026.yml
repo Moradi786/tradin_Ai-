@@ -1,0 +1,49 @@
+name: V100 independent 2026
+on:
+  workflow_dispatch:
+  push:
+    branches: [v99-shadow]
+    paths: ['.github/workflows/v100-2026.yml']
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        symbol: [BTC, ETH, SOL, BCH, BNB, XRP, ADA, DOGE, LINK, LTC, AVAX, DOT, TRX, ATOM, ETC, NEAR, FIL, APT, OP, ARB]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt numpy
+      - run: PYTHONPATH=.:tests python tests/v100_2026.py ${{ matrix.symbol }}USDT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v100-${{ matrix.symbol }}
+          path: |
+            *USDT.npz
+            *USDT.json
+          if-no-files-found: error
+  portfolio:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt numpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v100-*
+          path: results
+      - run: PYTHONPATH=.:tests python tests/v100_2026.py report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v100-final-report
+          path: v100-report.json
+          if-no-files-found: error
