@@ -35,7 +35,9 @@ async def run(symbols):
         while True:
             symbol,missing,factor=await recovery_queue.get()
             try:
-                for minute,result in await v99_okx_recent.recover(symbol,missing,factor):
+                recovered=await v99_okx_recent.recover(symbol,missing,factor,max_pages=20)
+                log.info('V99 OKX recovery %s recovered=%s requested=%s',symbol,len(recovered),len(missing))
+                for minute,result in recovered:
                     await tracker._execute('INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)',['okx',symbol,minute,result['quote'],result['delta'],result['trades'],0])
             except Exception:
                 log.exception('V99 recent recovery failed: %s',symbol)
@@ -53,21 +55,27 @@ async def run(symbols):
                         if factor is None: continue
                         samples=list(v99_alt_stream.trades.get((source,symbol),[]))
                         if not samples and source!='okx': continue
-                        rows=await fetch(symbol,end-360,end,max_pages=1)
-                        existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-360,end])
+                        lookback=1800 if source=='okx' else 360
+                        rows=await fetch(symbol,end-lookback,end,max_pages=1)
+                        existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-lookback,end])
                         if existing is None: continue
                         saved={int(r[0]) for r in existing}
                         missing=[]
+                        archive_minutes=set()
+                        if source=='okx' and os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
+                            archived=await tracker._execute('SELECT minute FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?',[symbol,end-lookback,end])
+                            archive_minutes={int(r[0]) for r in (archived or [])}
                         for row in rows:
-                            if row[0] in saved: continue
-                            result=reconcile(v99_alt_stream.minutes[source,symbol].get(row[0]),row[0],row[5],factor)
+                            if row[0] in saved or row[0] in archive_minutes: continue
+                            samples_minute=v99_alt_stream.minutes[source,symbol].get(row[0])
+                            result=reconcile(samples_minute,row[0],row[5],factor) if samples_minute is not None else None
                             if result:
                                 await tracker._execute("INSERT OR IGNORE INTO v99_delta_research VALUES(?,?,?,?,?,?,?)",[source,symbol,row[0],result["quote"],result["delta"],result["trades"],0])
                                 log.info("V99 delta research %s %s minute=%s reconciled; uncertified",source,symbol,row[0])
                             else: missing.append(row)
                         if source=="okx" and missing and os.getenv("V99_OKX_RECENT_RECOVERY","0")=="1":
                             if symbol not in queued and not recovery_queue.full():
-                                recovery_queue.put_nowait((symbol,missing,factor))
+                                recovery_queue.put_nowait((symbol,sorted(missing,key=lambda r:r[0])[-30:],factor))
                                 queued.add(symbol)
                 except Exception:
                     log.exception("Alternative minute research failed: %s",symbol)
