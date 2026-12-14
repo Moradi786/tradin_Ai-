@@ -27,6 +27,9 @@ async def run(source,symbols):
                             for item in d.get("data",[]):
                                 symbol=item["s"] if source=="bybit" else d["arg"]["instId"].replace("-USDT-SWAP","USDT")
                                 row=normalize(source,item)
+                                now=int(time.time()//60)*60
+                                if not (now-360)*1000<=row[0]<(now+120)*1000: continue
+                                minutes[source,symbol].prune(now)
                                 trades[source,symbol].append(row)
                                 minutes[source,symbol].add(row)
                                 latest[source,symbol]=time.monotonic()
@@ -37,4 +40,11 @@ async def run(source,symbols):
             await asyncio.sleep(delay)
             delay=min(delay*2,300)
 def fresh(source):
+    now=int(time.time()//60)*60
+    for (s,symbol),buffer in list(minutes.items()):
+        if s!=source: continue
+        buffer.prune(now)
+        samples=trades.get((s,symbol))
+        if samples is not None and time.monotonic()-latest.get((s,symbol),0)>360:
+            samples.clear()
     return sum(1 for (s,_),t in latest.items() if s==source and time.monotonic()-t<180)
