@@ -127,7 +127,8 @@ async def run(symbols):
                 await asyncio.sleep(0.5)
             await asyncio.sleep(300)
     collector=asyncio.create_task(collect())
-    tasks=[collector,asyncio.create_task(recover_missing()),asyncio.create_task(report_health())]
+    from v99_pressure import monitor
+    tasks=[collector,asyncio.create_task(recover_missing()),asyncio.create_task(report_health()),asyncio.create_task(monitor())]
     if os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
         tasks.append(asyncio.create_task(v99_okx_backfill.run(symbols)))
     if os.getenv('V99_ARCHIVE_BACKFILL','0')=='1':
