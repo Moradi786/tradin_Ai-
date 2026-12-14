@@ -1,4 +1,4 @@
-import asyncio,time,logging,os
+import asyncio,time,logging,os,json,gzip,base64,math
 import v99_archive_backfill
 import v99_okx_backfill
 import v99_okx_coverage
@@ -19,6 +19,7 @@ async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_delta_research (source TEXT NOT NULL,symbol TEXT NOT NULL,minute INTEGER NOT NULL,quote REAL NOT NULL,delta REAL NOT NULL,trades INTEGER NOT NULL,certified INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(source,symbol,minute))") is None: return
     if await tracker._execute('CREATE TABLE IF NOT EXISTS v99_fallback_research(source TEXT,symbol TEXT,model TEXT,setup_time INTEGER,reference REAL,stop REAL,PRIMARY KEY(source,symbol,model,setup_time))') is None: return
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_fallback_health(source TEXT,symbol TEXT,window_end INTEGER,observed INTEGER,price_minutes INTEGER,flow_minutes INTEGER,research_ready INTEGER,signal_ready INTEGER,PRIMARY KEY(source,symbol))") is None: return
+    if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_alt_price_history(source TEXT,symbol TEXT,last_minute INTEGER,candles TEXT,PRIMARY KEY(source,symbol))") is None: return
     cache={}
     multipliers={}
     instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
@@ -111,16 +112,36 @@ async def run(symbols):
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
 
+def valid_price_rows(rows):
+    return bool(rows) and len(rows)<=18000 and all(len(r)==7 and r[0]%60==0 and all(math.isfinite(x) for x in r[:6]) and 0<r[3]<=min(r[1],r[4])<=max(r[1],r[4])<=r[2] and r[5]>=0 and r[6] is None for r in rows) and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:]))
+
+async def load_price(source,symbol):
+    result=await tracker._execute("SELECT candles FROM v99_alt_price_history WHERE source=? AND symbol=?",[source,symbol])
+    try:
+        rows=await asyncio.to_thread(lambda: json.loads(gzip.decompress(base64.b64decode(result[0][0]))))
+        return rows if valid_price_rows(rows) else []
+    except (ValueError,TypeError,IndexError,OSError):
+        return []
+
+async def save_price(source,symbol,rows):
+    if not valid_price_rows(rows): return False
+    payload=await asyncio.to_thread(lambda: base64.b64encode(gzip.compress(json.dumps(rows,separators=(',',':')).encode())).decode())
+    return await tracker._execute("INSERT INTO v99_alt_price_history VALUES(?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET last_minute=excluded.last_minute,candles=excluded.candles WHERE excluded.last_minute>=v99_alt_price_history.last_minute",[source,symbol,rows[-1][0],payload]) is not None
+
 async def price_window(symbol,start,end,cache,sources=("okx","bybit")):
     for source,fetch,limit in (("okx",history,65),("bybit",bybit_history,20)):
         if source not in sources: continue
         key=(source,symbol)
-        old=cache.get(key,[])
+        if key not in cache: cache[key]=await load_price(source,symbol)
+        old=cache[key]
         if old and (old[0][0]>start or not start<=old[-1][0]+60<=end): old=[]
         cursor=old[-1][0]+60 if old else start
         extra=await fetch(symbol,cursor,end,max_pages=limit) if cursor<end else []
         rows=[r for r in old+(extra or []) if start<=r[0]<end]
-        if rows and all(b[0]-a[0]==60 for a,b in zip(rows,rows[1:])): cache[key]=rows
+        if valid_price_rows(rows):
+            cache[key]=rows
+            if extra and not await save_price(source,symbol,rows):
+                log.warning('V99 alternative price persistence failed %s %s',source,symbol)
         if len(rows)==18000 and all(r[0]==start+i*60 for i,r in enumerate(rows)): return source,rows
     return None,[]
 
@@ -141,7 +162,6 @@ async def structure(symbols,cache):
                         log.exception("V99 venue unavailable %s %s",symbol,venue)
                         continue
                     if not source:
-                        await tracker._execute("INSERT OR REPLACE INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?)",[venue,symbol,end,int(time.time()),0,0,0,0])
                         continue
                     args=[symbol,end-1260*60,end]
                     flow=await tracker._execute("SELECT minute,quote,delta,certified FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?",[source,*args])
