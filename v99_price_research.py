@@ -71,16 +71,15 @@ async def run(symbols):
                         if not samples and source!='okx': continue
                         lookback=1800 if source=='okx' else 360
                         rows=await fetch(symbol,end-lookback,end,max_pages=1)
-                        existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-lookback,end])
+                        if source=='okx' and os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
+                            existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<? UNION SELECT minute FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?',[source,symbol,end-lookback,end,symbol,end-lookback,end])
+                        else:
+                            existing=await tracker._execute('SELECT minute FROM v99_delta_research WHERE source=? AND symbol=? AND minute>=? AND minute<?',[source,symbol,end-lookback,end])
                         if existing is None: continue
                         saved={int(r[0]) for r in existing}
                         missing=[]
-                        archive_minutes=set()
-                        if source=='okx' and os.getenv('V99_OKX_ARCHIVE_BACKFILL','0')=='1':
-                            archived=await tracker._execute('SELECT minute FROM v99_okx_archive_minutes WHERE symbol=? AND minute>=? AND minute<?',[symbol,end-lookback,end])
-                            archive_minutes={int(r[0]) for r in (archived or [])}
                         for row in rows:
-                            if row[0] in saved or row[0] in archive_minutes: continue
+                            if row[0] in saved: continue
                             samples_minute=v99_alt_stream.minutes[source,symbol].get(row[0])
                             result=reconcile(samples_minute,row[0],row[5],factor) if samples_minute is not None else None
                             if result:
