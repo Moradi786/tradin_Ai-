@@ -36,7 +36,7 @@ def prepare(symbol):
         b,f,context=candidates(symbol,w,funding,oi)
         coverage[0]+=1; coverage[1]+=context["oi_change"] is not None
         signals[str(t+60)]=[b,f,context]
-    offset=(START-168*3600-rows[0][0])//60
+    offset=(START-169*3600-rows[0][0])//60
     np.savez_compressed(symbol+".npz",bars=np.asarray([r[1:5] for r in rows[offset:]],dtype=np.float64))
     with open(symbol+".json","w") as f: json.dump(dict(symbol=symbol,funding=funding,signals=signals,coverage=coverage),f,allow_nan=False)
 
@@ -47,7 +47,7 @@ def report():
         if s in data: raise ValueError("duplicate symbol")
         data[s]=d; bars[s]=np.load(path[:-5]+".npz")["bars"]
     if set(data)!={s+"USDT" for s in SYMBOLS}: raise ValueError("incomplete universe")
-    symbols=sorted(data); offset=168*60; count=(END-START)//60
+    symbols=sorted(data); offset=169*60; count=(END-START)//60
     if any(len(b)!=offset+count for b in bars.values()): raise ValueError("bad array length")
     fund={s:{int(k):v for k,v in d["funding"].items()} for s,d in data.items()}
     def stream(mode):
