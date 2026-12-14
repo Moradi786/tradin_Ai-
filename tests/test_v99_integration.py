@@ -14,6 +14,16 @@ class Integration(unittest.TestCase):
         self.assertEqual(choose({"binance":good,"okx":good},end)[0],"binance")
         self.assertIsNone(choose({"okx":bad},end)[0])
         self.assertIsNone(choose({"okx":(candles,flow,[(flow[0][0],100,20)])},end)[0])
+    def test_cvd_validation(self):
+        from v99_cvd_window import build
+        candles=[(0,10,11,9,10,100,None),(60,10,11,9,10,100,None)]
+        flow=[("0","100","-20"),("60","100","10")]
+        self.assertEqual(build(candles,[],flow,120,2)[-1][-1],-10)
+        self.assertIsNone(build(candles+[candles[0]],[],flow,120,2))
+        self.assertIsNone(build(candles,[],[("bad",100,0)],120,2))
+        self.assertIsNone(build(candles,[],flow[:-1],120,2))
+        self.assertIsNone(build(candles,[],flow,121,2))
+        self.assertIsNone(build(candles,[],[(0,100,101),(60,100,0)],120,2))
     def test_context(self):
         x=classify({"funding_pct":.01,"liquidated_long_usd":300,"liquidated_short_usd":100})
         self.assertEqual(x["funding_bias"],"long_pays")
