@@ -92,6 +92,7 @@ async def run(symbols):
     async def report_health():
         # Independent coverage reporting; never certify research samples.
         from v99_shadow import _cache
+        from v99_sources import validate
         while True:
             end=int(time.time()//3600)*3600
             for symbol in symbols:
@@ -99,7 +100,9 @@ async def run(symbols):
                     for source in ("binance","okx","bybit"):
                         rows=_cache.get(symbol,[]) if source=="binance" else cache.get((source,symbol),[])
                         price_count=len({r[0] for r in rows if end-18000*60<=r[0]<end})
+                        ready=0
                         if source=="binance":
+                            ready=int(validate(rows,end))
                             flow_count=len({r[0] for r in rows if end-1260*60<=r[0]<end and len(r)==7 and r[6] is not None})
                         else:
                             args=[source,symbol,end-1260*60,end]
@@ -112,7 +115,7 @@ async def run(symbols):
                                 minutes.update(int(r[0]) for r in archive)
                             flow_count=len(minutes)
                         # Preserve a completed research assessment for the same window.
-                        await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=0,signal_ready=0 WHERE v99_fallback_health.window_end<excluded.window_end OR (v99_fallback_health.window_end=excluded.window_end AND v99_fallback_health.research_ready=0)",[source,symbol,end,int(time.time()),price_count,flow_count,0,0])
+                        await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=excluded.research_ready,signal_ready=0 WHERE v99_fallback_health.window_end<excluded.window_end OR (v99_fallback_health.window_end=excluded.window_end AND (v99_fallback_health.research_ready=0 OR excluded.source='binance'))",[source,symbol,end,int(time.time()),price_count,flow_count,ready,0])
                 except Exception:
                     log.exception("V99 coverage reporting failed: %s",symbol)
                 await asyncio.sleep(0.5)
@@ -193,7 +196,7 @@ async def structure(symbols,cache):
                     flow=[(int(r[0]),float(r[1]),float(r[2]),int(r[3])) for r in flow]
                     selected,prices,delta=choose({source:(rows,archive,[r[:3] for r in flow])},end)
                     observed_minutes=len({r[0] for r in archive}|{r[0] for r in flow})
-                    await tracker._execute("INSERT OR REPLACE INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?)",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
+                    await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=excluded.research_ready,signal_ready=excluded.signal_ready WHERE excluded.window_end>=v99_fallback_health.window_end",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
                     log.info("V99 fallback %s %s complete research=%s minutes=%s/1260 signal_ready=False",symbol,source,bool(selected),observed_minutes)
                     if not selected: continue
                     if validate(_cache.get(symbol,[]),end): break
