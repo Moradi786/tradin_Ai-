@@ -3,6 +3,7 @@ import asyncio,datetime,io,logging,re,shutil,tempfile,time,urllib.request,urllib
 import tracker,core
 from v99_okx_archive import aggregate,reconcile
 from v99_okx_history import history
+from v99_pressure import paused
 log=logging.getLogger(__name__)
 def download(symbol,start,factor):
     if not re.fullmatch(r"[A-Z0-9]+USDT",symbol) or start%86400: raise ValueError("invalid request")
@@ -16,6 +17,10 @@ def download(symbol,start,factor):
             with urllib.request.urlopen(url,timeout=30) as response:
                 remaining=256*1024*1024
                 while True:
+        if paused():
+            log.warning('V99 archive deferred: memory pressure')
+            await asyncio.sleep(60)
+            continue
                     chunk=response.read(65536)
                     if not chunk: break
                     remaining-=len(chunk)
@@ -31,6 +36,7 @@ def download(symbol,start,factor):
                 totals.update(part)
     return totals
 async def backfill(symbol,day,factor):
+    if paused(): return False
     candles=await history(symbol,day,day+86400,max_pages=6)
     if len(candles)!=1440: return False
     totals=await asyncio.to_thread(download,symbol,day,factor)
