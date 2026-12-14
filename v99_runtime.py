@@ -1,11 +1,12 @@
 """Retryable worker heartbeat; gaps are observations, not proof of data loss."""
-import asyncio,time,logging,uuid
+import asyncio,time,logging,uuid,os,resource
 import tracker
 log=logging.getLogger(__name__)
 async def run():
     instance=uuid.uuid4().hex
     started=int(time.time())
     last=None
+    maintenance_at=0.0
     while True:
         try:
             if last is None:
@@ -22,6 +23,16 @@ async def run():
             ok=await tracker._execute("INSERT INTO v99_runtime VALUES(?,?,?) ON CONFLICT(instance) DO UPDATE SET last_seen=excluded.last_seen",[instance,started,now])
             if ok is None: raise RuntimeError("heartbeat write unavailable")
             last=now
+            if time.monotonic()>=maintenance_at:
+                maintenance_at=time.monotonic()+3600
+                try:
+                    rss=int(open('/proc/self/statm').read().split()[1])*os.sysconf('SC_PAGE_SIZE')
+                    log.info('V99 memory RSS MiB=%.1f peak MiB=%.1f',rss/1048576,resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024)
+                except (OSError,ValueError,IndexError): pass
+                if os.getenv('V99_RUNTIME_RETENTION','0')=='1':
+                    cutoff=now-30*86400
+                    for sql in ('DELETE FROM v99_runtime WHERE instance IN (SELECT instance FROM v99_runtime WHERE last_seen<? LIMIT 200)','DELETE FROM v99_runtime_gaps WHERE rowid IN (SELECT rowid FROM v99_runtime_gaps WHERE end_ts<? LIMIT 200)'):
+                        if await tracker._execute(sql,[cutoff]) is None: log.warning('V99 runtime retention deferred')
         except asyncio.CancelledError:
             raise
         except Exception:
