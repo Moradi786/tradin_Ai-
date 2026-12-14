@@ -148,9 +148,13 @@ async def scan(symbol):
         log.info("V99 %s cache %s/18000",symbol,len(data))
         if len(data)!=18000 or data[0][0]!=start or data[-1][0]+60!=end: return
         if time.time()-end>300: return
+        from v99_sources import validate
+        if not validate(data,end): return
+        from v99_signal_registry import register
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
             if pending is None or not pending or int(pending[0][0])>0: continue
+            await register('binance',symbol,m,t,ref,stop)
             observed=int(time.time())
             await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
             try:
