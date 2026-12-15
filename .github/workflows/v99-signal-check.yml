@@ -5,7 +5,6 @@ on:
     paths: ['.github/workflows/v99-signal-check.yml', 'v99_*.py', 'tests/v99_archive_smoke.py']
 permissions:
   contents: read
-  actions: read
 jobs:
   replay:
     runs-on: ubuntu-latest
@@ -18,10 +17,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 49497665560
-          github-token: ${{ github.token }}
-          name: v100-BTC
-          path: sample
       - run: PYTHONPATH=.:tests python tests/v99_archive_smoke.py

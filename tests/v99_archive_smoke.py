@@ -1,5 +1,5 @@
 """Replay a previously detected BTC window. No real Telegram transport or credentials."""
-import asyncio,datetime,json,os,tempfile
+import asyncio,datetime,os,tempfile
 from pathlib import Path
 from unittest.mock import patch,AsyncMock
 import core,tracker,v99_bot,v99_shadow,v99_telegram
@@ -7,9 +7,8 @@ from v99_three_year import archive
 
 
 async def run():
-    data=json.loads(Path("sample/BTCUSDT.json").read_text())
-    for key in sorted(data["signals"]):
-        end=int(key)-60
+    # Known dual G/F setup at 2026-01-19 00:00 UTC. No expiring CI artifact.
+    for end in (1768780800,):
         start=end-18000*60
         months=sorted({datetime.datetime.fromtimestamp(t,datetime.timezone.utc).strftime("%Y-%m")
                        for t in (start,end-1)})
@@ -32,7 +31,8 @@ async def run():
             await v99_bot.initialize()
             v99_shadow._cache["BTCUSDT"]=rows
             await v99_shadow.scan("BTCUSDT")
-            if not send.await_count: continue
+            assert send.await_count==2
+            assert len(await v99_bot.recent())==2
             count=send.await_count
             await v99_shadow.scan("BTCUSDT")
             assert send.await_count==count

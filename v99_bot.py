@@ -92,5 +92,43 @@ async def readiness(response: Response):
     return status
 
 
+async def recent():
+    tables = await tracker._execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='v99_signal_previews'")
+    if tables is None:
+        raise RuntimeError("Cannot read the paper journal")
+    if not tables:
+        return []
+    rows = await tracker._execute("""
+        SELECT p.message, COALESCE(s.result,'PENDING'), COALESCE(d.state,'no delivery record')
+        FROM v99_signal_previews p
+        JOIN v99_setups s USING(symbol,model,setup_time)
+        LEFT JOIN v99_delivery d USING(symbol,model,setup_time)
+        WHERE p.source='binance'
+        ORDER BY p.setup_time DESC, p.symbol, p.model LIMIT 10""")
+    if rows is None:
+        raise RuntimeError("Signal lookup failed")
+    return rows
+
+
+async def show_recent():
+    try:
+        await initialize()
+        rows = await recent()
+        if not rows:
+            print("No V99 paper previews recorded yet.")
+        for message, outcome, delivery in rows:
+            print(message, "Paper result: "+outcome, "Telegram: "+delivery, "", sep="\n")
+    finally:
+        if core.http_session and not core.http_session.closed:
+            await core.http_session.close()
+
+
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT","8000")))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recent",action="store_true",help="Show the last ten paper previews and exit")
+    if parser.parse_args().recent:
+        asyncio.run(show_recent())
+    else:
+        uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT","8000")))

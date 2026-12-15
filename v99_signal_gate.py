@@ -22,5 +22,5 @@ async def publish(symbol,model,end,reference,stop,rows):
         context=classify({})
     message=render("binance",symbol,model,end,reference,stop,context)
     if not message: return False
-    message=message.replace("SHORT | آزمایشی","SHORT | هشدار سیگنال",1)
+    message=message.replace("SHORT | آزمایشی","SHORT | هشدار سیگنال | PAPER",1)
     return await deliver("binance",symbol,model,end,message,certified=True)

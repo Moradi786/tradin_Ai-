@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import os
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ class Standalone(unittest.IsolatedAsyncioTestCase):
         for ctx in (
             patch.multiple(tracker, TURSO_AUTH_TOKEN="", TURSO_DATABASE_URL="",
                            TRACKING_ENABLED=False, _local_path=None),
-            patch.multiple(shadow, _ready=False, _persist=False, _cache={},
+            patch.multiple(shadow, _ready=False, _persist=False, _cache=OrderedDict(),
                            _history_status={}, _cache_dir=Path(tmp.name)),
             patch.dict(os.environ, V99_DB_PATH=str(Path(tmp.name)/"test.sqlite"),
                        V99_TELEGRAM="0", V99_PERSIST_HISTORY="0"),
@@ -39,6 +40,10 @@ class Standalone(unittest.IsolatedAsyncioTestCase):
             await bot.initialize()
             await shadow.scan("BTCUSDT")
             send.assert_not_awaited()
+        previews=await bot.recent()
+        self.assertEqual(len(previews),1)
+        self.assertIn("BTCUSDT",previews[0][0])
+        self.assertEqual(previews[0][1],"PENDING")
         for table,count in [("v99_delivery",0),("v99_setups",1),("v99_signal_previews",1)]:
             self.assertEqual(await tracker._execute("SELECT count(*) FROM "+table),[[count]])
 
@@ -67,3 +72,13 @@ class Standalone(unittest.IsolatedAsyncioTestCase):
         outcome=shadow.evaluate([(0,100,101,89,101)],105,{})
         self.assertEqual(outcome[0],"SL")
         self.assertEqual(outcome[3],1)
+
+    async def test_service_lifecycle(self):
+        import asyncio
+        async def idle():
+            await asyncio.Event().wait()
+        with patch.object(shadow,"worker",idle),patch.object(bot,"settle",idle):
+            async with bot.lifespan(bot.app):
+                self.assertTrue((await bot.health())["running"])
+                self.assertEqual(await bot.recent(),[])
+            self.assertFalse((await bot.health())["running"])
