@@ -11,6 +11,7 @@ from fastapi import FastAPI, Response
 import core
 import tracker
 import v99_delivery
+import v99_probe
 import v99_shadow
 import v99_stream
 
@@ -45,6 +46,7 @@ async def settle():
 async def lifespan(app):
     try:
         await initialize()
+        await v99_probe.run()
         tasks = [asyncio.create_task(v99_shadow.worker()), asyncio.create_task(settle())]
         app.state.tasks = tasks
         try:
@@ -71,7 +73,7 @@ async def health():
                 and 0 <= now-max(v99_stream.buffers[s]) < 180)
     tasks = getattr(app.state, "tasks", [])
     running = len(tasks) == 2 and all(not task.done() for task in tasks)
-    return dict(mode="paper", execution=False, running=running,
+    return dict(telegram_test=v99_probe.status, mode="paper", execution=False, running=running,
                 storage="sqlite" if tracker._local_path else "turso",
                 telegram_enabled=os.getenv("V99_TELEGRAM","0")=="1",
                 symbols=len(symbols), current_histories=ready, fresh_streams=fresh,

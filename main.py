@@ -853,6 +853,7 @@ async def lifespan(app_instance: FastAPI):
     await tracker.init_db()
     await v7_tracker.init()
     await v99_shadow.init()
+    await v99_probe.run()
     v99_task = asyncio.create_task(v99_shadow.worker())
 
     scanner_task = asyncio.create_task(scanner_loop())
@@ -1004,6 +1005,9 @@ async def startup_diagnostics() -> None:
 async def health():
     return {
         "status": "online",
+        "telegram_test": v99_probe.status,
+        "v99_ready": v99_shadow._ready,
+        "v99_telegram": os.getenv("V99_TELEGRAM","0")=="1",
         "execution": False,
         "binance": True,
         "livecoinwatch": bool(LIVECOINWATCH_API_KEY),
@@ -1032,6 +1036,7 @@ async def health():
 import v7_service
 import v7_tracker
 import v99_shadow
+import v99_probe
 from fastapi.responses import HTMLResponse
 from fastapi import WebSocket, WebSocketDisconnect
 _v7_cache = {}
