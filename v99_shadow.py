@@ -50,7 +50,22 @@ def detect(rows,flow):
     if max(b[2] for b in recent)>max(b[2] for b in old) and c<a: models.append("G")
     return [(m,t,bars[-1][4],stop) for m in models]
 
-_cache={}
+from collections import OrderedDict
+_cache=OrderedDict()
+_history_status={}
+def trim_cache():
+    while len(_cache)>2:
+        _cache.popitem(last=False)
+
+async def primary_history(symbol):
+    rows=_cache.get(symbol)
+    if rows is not None: return rows
+    local=await asyncio.to_thread(load_cache,symbol)
+    if _persist:
+        remote=await v99_history_store.load(symbol)
+        if remote and (not local or remote[-1][0]>local[-1][0]): return remote
+    return local
+
 _cache_dir=Path(os.getenv("V99_CACHE_DIR","./v99-cache"))
 def load_cache(symbol):
     try:
@@ -99,12 +114,8 @@ async def scan(symbol):
     if not _ready or symbol.removesuffix("USDT") not in SYMBOLS : return
     end=int(time.time()//3600)*3600
     async with _lock:
-        old=_cache.get(symbol)
-        if old is None:
-            old=await asyncio.to_thread(load_cache,symbol)
-            if _persist:
-                remote=await v99_history_store.load(symbol)
-                if remote and (not old or remote[-1][0]>old[-1][0]): old=remote
+        old=await primary_history(symbol)
+        if symbol in _cache: _cache.move_to_end(symbol)
         start=end-300*3600
         if old: _cache[symbol]=old
         if not old or old[-1][0]+60<=start:
@@ -241,6 +252,11 @@ async def scan_loop():
                 await scan(base+"USDT")
             except Exception:
                 log.exception("V99 scan failed: %s",base)
+            finally:
+                rows=_cache.get(base+"USDT",[])
+                if rows: _history_status[base+"USDT"]=(len(rows),rows[-1][0])
+                trim_cache()
+                rows=None
             await asyncio.sleep(1)
         # Linux RSS telemetry for diagnosing Render memory pressure without secrets.
         try:
@@ -259,7 +275,7 @@ def status_text():
     now=int(time.time())
     fresh=sum(1 for buf in v99_stream.buffers.values() if buf and now-max(buf)<180)
     end=now//3600*3600
-    ready=sum(1 for rows in _cache.values() if len(rows)==18000 and rows[-1][0]+60==end)
+    ready=sum(1 for count,last in _history_status.values() if count==18000 and last+60==end)
     return (f"موتور: {'فعال' if _ready else 'غیرفعال یا دیتابیس آماده نیست'}\n"
             f"Binance REST: {'مسدود' if core.binance_blocked() else 'بدون مسدودیت ثبت‌شده'}\n"
             f"WebSocket تازه: {fresh}/{len(SYMBOLS)}\n"
