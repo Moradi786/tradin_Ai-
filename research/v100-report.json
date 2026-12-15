@@ -1,0 +1,437 @@
+{
+  "coverage": {
+    "ARBUSDT": [
+      6,
+      6
+    ],
+    "XRPUSDT": [
+      8,
+      8
+    ],
+    "BNBUSDT": [
+      15,
+      15
+    ],
+    "ADAUSDT": [
+      9,
+      9
+    ],
+    "DOTUSDT": [
+      7,
+      7
+    ],
+    "ATOMUSDT": [
+      11,
+      11
+    ],
+    "ETHUSDT": [
+      16,
+      16
+    ],
+    "SOLUSDT": [
+      8,
+      8
+    ],
+    "AVAXUSDT": [
+      14,
+      14
+    ],
+    "OPUSDT": [
+      7,
+      7
+    ],
+    "BTCUSDT": [
+      9,
+      9
+    ],
+    "NEARUSDT": [
+      12,
+      12
+    ],
+    "TRXUSDT": [
+      19,
+      19
+    ],
+    "APTUSDT": [
+      5,
+      5
+    ],
+    "FILUSDT": [
+      7,
+      7
+    ],
+    "LINKUSDT": [
+      5,
+      5
+    ],
+    "ETCUSDT": [
+      12,
+      12
+    ],
+    "DOGEUSDT": [
+      11,
+      11
+    ],
+    "LTCUSDT": [
+      10,
+      10
+    ],
+    "BCHUSDT": [
+      11,
+      11
+    ]
+  },
+  "period": [
+    "2026-01-01",
+    "2026-12-01"
+  ],
+  "results": [
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0015,
+      "slip": 0,
+      "net_return": 0.04019487183710013,
+      "wins": 60,
+      "win_rate": 0.46511627906976744,
+      "gross_profit": 3849.8285852301237,
+      "gross_loss": 3447.879866859131,
+      "fees": 879.9375532307774,
+      "slippage": 0,
+      "funding_net": -25.069908586163535,
+      "trading_cost": 879.9375532307774,
+      "net_cost": 905.007461816941,
+      "forced_exits": 1,
+      "same_bar_reversals": 0,
+      "equity": 10401.948718371,
+      "max_drawdown": 0.07083761199908649,
+      "profit_factor": 1.1165785160424253,
+      "open_positions": 0,
+      "closed_count": 129
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0015,
+      "slip": 0,
+      "net_return": 0.014819854438572033,
+      "wins": 17,
+      "win_rate": 0.53125,
+      "gross_profit": 967.3323133588782,
+      "gross_loss": 819.1337689731595,
+      "fees": 195.98998275735846,
+      "slippage": 0,
+      "funding_net": -1.5362715047047009,
+      "trading_cost": 195.98998275735846,
+      "net_cost": 197.52625426206316,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 10148.198544385721,
+      "max_drawdown": 0.039608105535743274,
+      "profit_factor": 1.1809210534336727,
+      "open_positions": 0,
+      "closed_count": 32
+    },
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0015,
+      "slip": 0.0002,
+      "net_return": 0.03285707776466751,
+      "wins": 58,
+      "win_rate": 0.4603174603174603,
+      "gross_profit": 3742.538202076986,
+      "gross_loss": 3413.9674244303037,
+      "fees": 840.7075799516505,
+      "slippage": 112.09439617269047,
+      "funding_net": -23.106010971618076,
+      "trading_cost": 952.801976124341,
+      "net_cost": 975.907987095959,
+      "forced_exits": 1,
+      "same_bar_reversals": 0,
+      "equity": 10328.570777646675,
+      "max_drawdown": 0.07359037936338274,
+      "profit_factor": 1.0962430910428245,
+      "open_positions": 0,
+      "closed_count": 126
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0015,
+      "slip": 0.0002,
+      "net_return": 0.016516301445939074,
+      "wins": 17,
+      "win_rate": 0.5483870967741935,
+      "gross_profit": 960.5520852543231,
+      "gross_loss": 795.389070794937,
+      "fees": 184.74335983609703,
+      "slippage": 24.63246302272237,
+      "funding_net": -1.575630434971867,
+      "trading_cost": 209.3758228588194,
+      "net_cost": 210.95145329379125,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 10165.163014459391,
+      "max_drawdown": 0.03754005822242596,
+      "profit_factor": 1.2076505958201273,
+      "open_positions": 0,
+      "closed_count": 31
+    },
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0015,
+      "slip": 0.0005,
+      "net_return": 0.010665087710702403,
+      "wins": 56,
+      "win_rate": 0.45528455284552843,
+      "gross_profit": 3539.014268933939,
+      "gross_loss": 3432.3633918269043,
+      "fees": 793.2201219214887,
+      "slippage": 264.4070015026548,
+      "funding_net": -12.504081998882208,
+      "trading_cost": 1057.6271234241435,
+      "net_cost": 1070.1312054230257,
+      "forced_exits": 1,
+      "same_bar_reversals": 0,
+      "equity": 10106.650877107024,
+      "max_drawdown": 0.08409086314532574,
+      "profit_factor": 1.0310721403686423,
+      "open_positions": 0,
+      "closed_count": 123
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0015,
+      "slip": 0.0005,
+      "net_return": 0.004221737588335772,
+      "wins": 15,
+      "win_rate": 0.5,
+      "gross_profit": 851.5307692127898,
+      "gross_loss": 809.3133933294333,
+      "fees": 168.85623666960464,
+      "slippage": 56.28547952415284,
+      "funding_net": -1.8447379328836953,
+      "trading_cost": 225.14171619375747,
+      "net_cost": 226.98645412664118,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 10042.217375883358,
+      "max_drawdown": 0.04351469428846175,
+      "profit_factor": 1.0521644349782455,
+      "open_positions": 0,
+      "closed_count": 30
+    },
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0015,
+      "slip": 0.001,
+      "net_return": -0.002159262650745064,
+      "wins": 55,
+      "win_rate": 0.46218487394957986,
+      "gross_profit": 3343.2678191549703,
+      "gross_loss": 3364.8604456624444,
+      "fees": 731.2193006037019,
+      "slippage": 487.4807356777728,
+      "funding_net": -4.8345882149743495,
+      "trading_cost": 1218.7000362814747,
+      "net_cost": 1223.534624496449,
+      "forced_exits": 1,
+      "same_bar_reversals": 0,
+      "equity": 9978.40737349255,
+      "max_drawdown": 0.0952573598541583,
+      "profit_factor": 0.9935829057828213,
+      "open_positions": 0,
+      "closed_count": 119
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0015,
+      "slip": 0.001,
+      "net_return": -0.0034672693181050374,
+      "wins": 15,
+      "win_rate": 0.5,
+      "gross_profit": 784.4255174460578,
+      "gross_loss": 819.0982106271141,
+      "fees": 164.63868225406407,
+      "slippage": 109.75936304438045,
+      "funding_net": -1.8163251664601625,
+      "trading_cost": 274.3980452984445,
+      "net_cost": 276.2143704649047,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 9965.32730681895,
+      "max_drawdown": 0.04548783098064474,
+      "profit_factor": 0.9576696753439244,
+      "open_positions": 0,
+      "closed_count": 30
+    },
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0025,
+      "slip": 0.001,
+      "net_return": -0.047375035322424486,
+      "wins": 52,
+      "win_rate": 0.45614035087719296,
+      "gross_profit": 2972.676493392854,
+      "gross_loss": 3446.4268466171034,
+      "fees": 1095.4192595161364,
+      "slippage": 438.16876325697456,
+      "funding_net": 0.38712629483758587,
+      "trading_cost": 1533.5880227731109,
+      "net_cost": 1533.2008964782733,
+      "forced_exits": 1,
+      "same_bar_reversals": 0,
+      "equity": 9526.249646775756,
+      "max_drawdown": 0.1229222126433823,
+      "profit_factor": 0.8625386888193298,
+      "open_positions": 0,
+      "closed_count": 114
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0025,
+      "slip": 0.001,
+      "net_return": -0.014342603505117624,
+      "wins": 14,
+      "win_rate": 0.4666666666666667,
+      "gross_profit": 730.6518025081375,
+      "gross_loss": 874.0778375593078,
+      "fees": 272.9615617092794,
+      "slippage": 109.18486524432517,
+      "funding_net": -1.840227612178879,
+      "trading_cost": 382.1464269536046,
+      "net_cost": 383.98665456578345,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 9856.573964948824,
+      "max_drawdown": 0.051469222852982575,
+      "profit_factor": 0.8359115986149934,
+      "open_positions": 0,
+      "closed_count": 30
+    },
+    {
+      "mode": "V99_unfiltered_GF",
+      "fee": 0.0035,
+      "slip": 0.002,
+      "net_return": -0.06161511996118474,
+      "wins": 41,
+      "win_rate": 0.4659090909090909,
+      "gross_profit": 1929.8019919838011,
+      "gross_loss": 2545.9531915956168,
+      "fees": 902.0810149546825,
+      "slippage": 515.4780611432915,
+      "funding_net": 2.54415132106711,
+      "trading_cost": 1417.559076097974,
+      "net_cost": 1415.0149247769068,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 9383.848800388152,
+      "max_drawdown": 0.11100584562115468,
+      "profit_factor": 0.7579880095023832,
+      "open_positions": 0,
+      "closed_count": 88
+    },
+    {
+      "mode": "V100",
+      "fee": 0.0035,
+      "slip": 0.002,
+      "net_return": -0.00744737501835846,
+      "wins": 12,
+      "win_rate": 0.5217391304347826,
+      "gross_profit": 567.4667455534839,
+      "gross_loss": 641.9404957370616,
+      "fees": 243.06142878379507,
+      "slippage": 138.89347134552202,
+      "funding_net": 0.899597182571042,
+      "trading_cost": 381.9549001293171,
+      "net_cost": 381.05530294674605,
+      "forced_exits": 0,
+      "same_bar_reversals": 0,
+      "equity": 9925.526249816416,
+      "max_drawdown": 0.04740821579131172,
+      "profit_factor": 0.8839865210589828,
+      "open_positions": 0,
+      "closed_count": 23
+    }
+  ],
+  "comparisons": [
+    {
+      "fee": 0.0015,
+      "slip": 0,
+      "v100_minus_v99": {
+        "net_return": -0.0253750173985281,
+        "profit_factor": 0.0643425373912474,
+        "max_drawdown": -0.031229506463343215,
+        "win_rate": 0.06613372093023256,
+        "trading_cost": -683.947570473419,
+        "net_cost": -707.4812075548779,
+        "closed_count": -97
+      }
+    },
+    {
+      "fee": 0.0015,
+      "slip": 0.0002,
+      "v100_minus_v99": {
+        "net_return": -0.016340776318728434,
+        "profit_factor": 0.11140750477730288,
+        "max_drawdown": -0.03605032114095678,
+        "win_rate": 0.08806963645673321,
+        "trading_cost": -743.4261532655216,
+        "net_cost": -764.9565338021678,
+        "closed_count": -95
+      }
+    },
+    {
+      "fee": 0.0015,
+      "slip": 0.0005,
+      "v100_minus_v99": {
+        "net_return": -0.006443350122366631,
+        "profit_factor": 0.021092294609603268,
+        "max_drawdown": -0.04057616885686399,
+        "win_rate": 0.044715447154471566,
+        "trading_cost": -832.485407230386,
+        "net_cost": -843.1447512963845,
+        "closed_count": -93
+      }
+    },
+    {
+      "fee": 0.0015,
+      "slip": 0.001,
+      "v100_minus_v99": {
+        "net_return": -0.0013080066673599733,
+        "profit_factor": -0.035913230438896826,
+        "max_drawdown": -0.04976952887351356,
+        "win_rate": 0.037815126050420145,
+        "trading_cost": -944.3019909830302,
+        "net_cost": -947.3202540315442,
+        "closed_count": -89
+      }
+    },
+    {
+      "fee": 0.0025,
+      "slip": 0.001,
+      "v100_minus_v99": {
+        "net_return": 0.03303243181730686,
+        "profit_factor": -0.0266270902043364,
+        "max_drawdown": -0.07145298979039971,
+        "win_rate": 0.010526315789473717,
+        "trading_cost": -1151.4415958195063,
+        "net_cost": -1149.2142419124898,
+        "closed_count": -84
+      }
+    },
+    {
+      "fee": 0.0035,
+      "slip": 0.002,
+      "v100_minus_v99": {
+        "net_return": 0.05416774494282628,
+        "profit_factor": 0.12599851155659958,
+        "max_drawdown": -0.06359762982984296,
+        "win_rate": 0.05583003952569171,
+        "trading_cost": -1035.6041759686568,
+        "net_cost": -1033.9596218301608,
+        "closed_count": -65
+      }
+    }
+  ],
+  "initial_equity": 10000,
+  "end_exclusive": true,
+  "assumptions": "Short only, minute-close drawdown, stop first, same-bar break-even before further targets, final positions liquidated. Fees and slippage per side. Win rate includes flats."
+}
