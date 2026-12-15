@@ -1,4 +1,4 @@
-"""Shadow only. No Telegram signals or orders."""
+"""Paper signals with optional Telegram notifications. No orders."""
 import os,time,math,asyncio,json,gzip,logging
 log=logging.getLogger(__name__)
 from pathlib import Path
@@ -15,9 +15,10 @@ from v99_structure import aggregate,pivots,candidates
 SYMBOLS=set("BTC ETH SOL BCH BNB XRP ADA DOGE LINK LTC AVAX DOT TRX ATOM ETC NEAR FIL APT OP ARB".split())
 _ready=False
 
-async def init():
+async def init(*, standalone=False):
     global _ready,_persist
-    if os.getenv("V99_ENABLED","0")!="1" or not tracker.TRACKING_ENABLED: return
+    _ready=_persist=False
+    if not (standalone or os.getenv("V99_ENABLED","0")=="1") or not tracker.TRACKING_ENABLED: return
     _ready=await tracker._execute("""CREATE TABLE IF NOT EXISTS v99_setups (
     symbol TEXT, model TEXT, setup_time INTEGER, observed INTEGER, reference REAL,
     stop REAL, result TEXT, entry REAL, net_r REAL, stage INTEGER, funding_r REAL, cost_r REAL, target1 REAL, target2 REAL, target3 REAL,
@@ -164,11 +165,16 @@ async def scan(symbol):
         from v99_signal_registry import register
         for m,t,ref,stop in await asyncio.to_thread(detect,[x[:5] for x in data],[x[5:] for x in data]):
             pending=await tracker._execute("SELECT COUNT(*) FROM v99_setups WHERE symbol=? AND model=? AND result IS NULL",[symbol,m])
-            if pending is None or not pending or int(pending[0][0])>0: continue
+            if not pending or int(pending[0][0])>0: continue
             registered=await register('binance',symbol,m,t,ref,stop)
             observed=int(time.time())
-            await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
-            if registered:
+            saved=await tracker._execute("INSERT OR IGNORE INTO v99_setups(symbol,model,setup_time,observed,reference,stop) VALUES(?,?,?,?,?,?)",[symbol,m,t,observed,ref,stop])
+            if saved is None:
+                log.error("V99 setup storage unavailable: %s %s",symbol,m)
+                continue
+            # A registry entry may predate a failed setup insert. The gate
+            # rechecks source, prices and freshness; delivery claims are unique.
+            if registered or os.getenv("V99_TELEGRAM","0")=="1":
                 try:
                     from v99_signal_gate import publish
                     await publish(symbol,m,t,ref,stop,data)
@@ -203,6 +209,8 @@ def evaluate(rows,stop,funding,cost=.003):
             close(targets[stage],(.5,.25,.25)[stage]); stage+=1
             if stage==1: stop=entry
         if stage==3: reason="TP"; break
+        if stage and c>=stop:
+            close(stop,remaining); reason="SL"; break
     else:
         close(rows[-1][4],remaining); reason="TIMEOUT"
     return (reason,entry,gross-fees-fund,stage,fund,fees,*targets)
@@ -217,7 +225,11 @@ async def check_pending():
         rates=await paced_get(f"{core.BINANCE}/fapi/v1/fundingRate",{"symbol":symbol,"startTime":start*1000,"endTime":end*1000-1,"limit":1000})
         if not isinstance(rates,list) or not rates: continue
         funding={int(x["fundingTime"])//60000*60:float(x["fundingRate"]) for x in rates}
-        if not all(math.isfinite(v) for v in funding.values()): continue
+        stamps=sorted(funding)
+        if (len(stamps)!=len(rates) or not all(math.isfinite(v) for v in funding.values())
+                or stamps[0]<start or stamps[-1]>=end
+                or any(b-a>28800 for a,b in zip([start]+stamps,stamps+[end]))):
+            continue
         outcome=evaluate(rows,float(stop),funding)
         await tracker._execute("UPDATE v99_setups SET result=?,entry=?,net_r=?,stage=?,funding_r=?,cost_r=?,target1=?,target2=?,target3=? WHERE symbol=? AND model=? AND setup_time=? AND result IS NULL",[*outcome,symbol,m,t])
 

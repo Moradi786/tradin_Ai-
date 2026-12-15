@@ -1,5 +1,5 @@
 """Retryable worker heartbeat; gaps are observations, not proof of data loss."""
-import asyncio,time,logging,uuid,os,resource
+import asyncio,time,logging,uuid,os
 import tracker
 log=logging.getLogger(__name__)
 async def run():
@@ -26,9 +26,10 @@ async def run():
             if time.monotonic()>=maintenance_at:
                 maintenance_at=time.monotonic()+3600
                 try:
+                    import resource
                     rss=int(open('/proc/self/statm').read().split()[1])*os.sysconf('SC_PAGE_SIZE')
                     log.info('V99 memory RSS MiB=%.1f peak MiB=%.1f',rss/1048576,resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024)
-                except (OSError,ValueError,IndexError): pass
+                except (ImportError,OSError,ValueError,IndexError): pass
                 if os.getenv('V99_RUNTIME_RETENTION','0')=='1':
                     cutoff=now-30*86400
                     for sql in ('DELETE FROM v99_runtime WHERE instance IN (SELECT instance FROM v99_runtime WHERE last_seen<? LIMIT 200)','DELETE FROM v99_runtime_gaps WHERE rowid IN (SELECT rowid FROM v99_runtime_gaps WHERE end_ts<? LIMIT 200)'):

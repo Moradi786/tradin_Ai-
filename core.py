@@ -440,8 +440,8 @@ async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
                 if response.status != 200:
                     body = await response.text()
                     log.warning(
-                        "HTTP %s %s -> %s: %s",
-                        method, url, response.status, body[:300],
+                        "HTTP %s %s -> %s",
+                        method, host, response.status,
                     )
                     # بن/ریت‌لیمیت بایننس: اسکن‌ها تا پایان بن متوقف می‌شوند.
                     if response.status in (418, 429) and "binance" in url:
@@ -464,7 +464,7 @@ async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
                 return await response.json()
         except Exception as e:
             log.warning("REQUEST %s %s failed (attempt %d): %s",
-                        method, url, attempt + 1, e)
+                        method, host, attempt + 1, type(e).__name__)
             await asyncio.sleep(1.5 * (attempt + 1))
     return None
 

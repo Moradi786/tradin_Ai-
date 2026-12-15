@@ -1,0 +1,27 @@
+name: V99 archived signal check
+on:
+  push:
+    branches: [v99-signal-bot]
+    paths: ['.github/workflows/v99-signal-check.yml', 'v99_*.py', 'tests/v99_archive_smoke.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49497665560
+          github-token: ${{ github.token }}
+          name: v100-BTC
+          path: sample
+      - run: PYTHONPATH=.:tests python tests/v99_archive_smoke.py

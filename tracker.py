@@ -85,8 +85,30 @@ _db_usage_log_at=0.0
 def db_usage():
     return dict(_db_usage)
 
+# Enabled explicitly by the standalone V99 service only.
+_local_path = None
+
+
+def use_local_journal(path):
+    global _local_path, TRACKING_ENABLED
+    if TURSO_DATABASE_URL or TURSO_AUTH_TOKEN:
+        raise RuntimeError("Cannot mix local and Turso storage")
+    _local_path = path
+    TRACKING_ENABLED = True
+
+
+def _local_statement(path, sql, args):
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(path, timeout=10)) as db, db:
+        return [list(row) for row in db.execute(sql, args or ())]
+
+
 async def _execute(sql: str, args: Optional[list] = None):
     """اجرای یک statement و برگرداندن ردیف‌ها (لیست لیستی)."""
+    if _local_path is not None:
+        import asyncio
+        return await asyncio.to_thread(_local_statement, _local_path, sql, args)
     stmt = {"sql": sql}
     if args:
         stmt["args"] = [_arg(a) for a in args]

@@ -17,3 +17,7 @@ venv/
 
 # Logs
 *.log
+
+# V99 local paper journal and candles
+v99-cache/
+*.sqlite*
