@@ -162,7 +162,11 @@ async def price_window(symbol,start,end,cache,sources=("okx","bybit")):
     for source,fetch,limit in (("okx",history,65),("bybit",bybit_history,20)):
         if source not in sources: continue
         key=(source,symbol)
-        if key not in cache: cache[key]=await load_price(source,symbol)
+        if key not in cache:
+            # Bound retained windows even during a database outage.
+            while len(cache)>=2:
+                cache.pop(next(iter(cache)))
+            cache[key]=await load_price(source,symbol)
         old=cache[key]
         if old and (old[0][0]>start or not start<=old[-1][0]+60<=end): old=[]
         cursor=old[-1][0]+60 if old else start
