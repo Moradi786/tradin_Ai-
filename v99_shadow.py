@@ -246,7 +246,7 @@ async def scan_loop():
         try:
             with open("/proc/self/status") as status:
                 rss=next((line.strip() for line in status if line.startswith("VmRSS:")), "VmRSS: unavailable")
-            log.info("V99 memory %s primary_candles=%s alt_buffers=%s V7_ENABLED=%s",rss,sum(len(rows) for rows in _cache.values()),len(v99_alt_stream.minutes),os.getenv("V7_ENABLED","0"))
+            log.info("V99 memory %s primary_candles=%s alt_buffers=%s alt_trade_samples=%s V7_ENABLED=%s",rss,sum(len(rows) for rows in _cache.values()),len(v99_alt_stream.minutes),sum(len(samples) for samples in v99_alt_stream.trades.values()),os.getenv("V7_ENABLED","0"))
         except OSError:
             pass
         await asyncio.sleep(60)
