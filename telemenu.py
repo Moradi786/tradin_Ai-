@@ -25,6 +25,7 @@ from typing import Optional
 
 import core
 import tracker
+import signal_ranking as ranking
 from core import http_get, http_post, log
 
 # ============================================================
@@ -38,6 +39,7 @@ ALLOWED_CHAT = str(core.TELEGRAM_CHAT_ID).strip()
 
 MENU_BUTTONS = {
     "inline_keyboard": [
+        [{"text": "🏆 رتبه‌بندی سیگنال‌ها", "callback_data": "rank_7"}],
         [
             {"text": "📊 آمار ۲۴ ساعت", "callback_data": "stats_24h"},
             {"text": "📈 آمار ۷ روز", "callback_data": "stats_7d"},
@@ -74,14 +76,19 @@ def _ltr(text) -> str:
     return f"{LRI}{text}{PDI}"
 
 
-_KIND_LABEL = {
-    "LONG": "🟢 LONG",
-    "SHORT": "🔴 SHORT",
-    "PRE": "🔥 PRE-MOVE",
-    "ROT": "💱 ROTATION",
-    "EARLY": "⚡ EARLY",
-    "WEAK": "⚪ WEAKENING",
-}
+_KIND_LABEL = ranking.LABELS
+RANK_BUTTONS = {"inline_keyboard": [
+    [{"text": label, "callback_data": f"rank_{days}"}
+     for days, label in zip(ranking.DAYS, ("۷ روز", "۳۰ روز", "۹۰ روز"))],
+    [{"text": "بازگشت به منو", "callback_data": "menu"}],
+]}
+
+
+async def _show_rank(chat_id, days):
+    if not ALLOWED_CHAT or str(chat_id) != ALLOWED_CHAT:
+        return
+    await _send(chat_id, await ranking.report(days), RANK_BUTTONS)
+
 
 _RESULT_EMOJI = {"WIN": "✅", "LOSS": "❌", "FLAT": "➖"}
 
@@ -188,10 +195,16 @@ def stats_text(title: str, stats: dict, pending: dict) -> str:
         wait = pending.get(kind, 0)
         if not s and not wait:
             continue
+        if not s:
+            lines.append(f"{label} ┆ ⏳ {_ltr(str(wait))}")
+            continue
         win, loss, flat = s["WIN"], s["LOSS"], s["FLAT"]
         decisive = win + loss
-        total_win += win
-        total_decisive += decisive
+        if kind in ranking.ALERTS:
+            decisive += flat
+        else:
+            total_win += win
+            total_decisive += decisive
         pct = f"{win / decisive * 100:.0f}%" if decisive else "—"
         line = (
             f"{label} ┆ ✅ {_ltr(str(win))} · ❌ {_ltr(str(loss))}"
@@ -209,7 +222,7 @@ def stats_text(title: str, stats: dict, pending: dict) -> str:
     return (
         f"<b>{title}</b>\n{SEP}\n"
         f"{body}\n{SEP}\n"
-        f"🎯 موفقیت کلی: <b>{_ltr(overall)}</b>"
+        f"🎯 نرخ برد سیگنال‌های جهت‌دار: <b>{_ltr(overall)}</b>"
     )
 
 
@@ -276,6 +289,9 @@ async def _handle_message(message: dict) -> None:
         return
 
     text = (message.get("text") or "").strip().lower()
+    if text.split("@",1)[0].split(" ",1)[0] == "/rank":
+        await _show_rank(chat_id, 7)
+        return
     if text.startswith(("/menu", "/start", "/stats")):
         await _send(chat_id, menu_text(), MENU_BUTTONS)
 
@@ -293,7 +309,9 @@ async def _handle_callback(query: dict) -> None:
     action = query.get("data", "")
     now = time.time()
 
-    if action == "v99_stats":
+    if action in {f"rank_{days}" for days in ranking.DAYS}:
+        await _show_rank(chat_id, int(action.split("_")[1]))
+    elif action == "v99_stats":
         rows = await v99_shadow.stats()
         await _send(chat_id, "V9.9 PAPER\n" + v99_shadow.status_text() + "\n\n" + ("\n".join(str(x) for x in rows) if rows else ("خطای دریافت آمار یا موتور غیرفعال" if rows is None else "هنوز معامله آزمایشی ثبت نشده")), MENU_BUTTONS)
     elif action == "stats_24h":
@@ -336,7 +354,7 @@ async def polling_loop() -> None:
             data = await http_get(
                 f"{API}/getUpdates",
                 {"offset": _offset, "timeout": 10,
-                 "allowed_updates": '["message","callback_query"]'},
+                 "allowed_updates": '["message","channel_post","callback_query"]'},
             )
             if not data or not data.get("ok"):
                 await asyncio.sleep(10)
@@ -347,6 +365,8 @@ async def polling_loop() -> None:
                 try:
                     if update.get("message"):
                         await _handle_message(update["message"])
+                    elif update.get("channel_post"):
+                        await _handle_message(update["channel_post"])
                     elif update.get("callback_query"):
                         await _handle_callback(update["callback_query"])
                 except Exception as e:
