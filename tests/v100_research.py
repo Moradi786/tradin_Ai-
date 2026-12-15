@@ -44,3 +44,9 @@ def equity_drawdown(marks):
         peak=max(peak,value)
         if peak: dd=max(dd,(peak-value)/peak)
     return dd
+
+def passes(model,f):
+    """Frozen V100 filter shared by shadow and historical runs."""
+    return (regime_filter(model,f)
+            and all(f[k] is not None and math.isfinite(f[k]) for k in ("cvd_ratio","funding","oi_change"))
+            and f["cvd_ratio"]<0 and f["funding"]>=0 and f["oi_change"]>=0)
