@@ -242,6 +242,13 @@ async def scan_loop():
             except Exception:
                 log.exception("V99 scan failed: %s",base)
             await asyncio.sleep(1)
+        # Linux RSS telemetry for diagnosing Render memory pressure without secrets.
+        try:
+            with open("/proc/self/status") as status:
+                rss=next((line.strip() for line in status if line.startswith("VmRSS:")), "VmRSS: unavailable")
+            log.info("V99 memory %s primary_candles=%s alt_buffers=%s V7_ENABLED=%s",rss,sum(len(rows) for rows in _cache.values()),len(v99_alt_stream.minutes),os.getenv("V7_ENABLED","0"))
+        except OSError:
+            pass
         await asyncio.sleep(60)
 
 async def stats():
