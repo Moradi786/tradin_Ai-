@@ -21,6 +21,7 @@ async def run(symbols):
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_fallback_health(source TEXT,symbol TEXT,window_end INTEGER,observed INTEGER,price_minutes INTEGER,flow_minutes INTEGER,research_ready INTEGER,signal_ready INTEGER,PRIMARY KEY(source,symbol))") is None: return
     if await tracker._execute("CREATE TABLE IF NOT EXISTS v99_alt_price_history(source TEXT,symbol TEXT,last_minute INTEGER,candles TEXT,PRIMARY KEY(source,symbol))") is None: return
     cache={}
+    # Only the current venue/symbol needs a full in-memory price window.
     multipliers={}
     instruments=await core.http_get('https://www.okx.com/api/v5/public/instruments',{'instType':'SWAP'})
     for item in (instruments or {}).get('data',[]):
@@ -104,7 +105,9 @@ async def run(symbols):
             for symbol in symbols:
                 try:
                     for source in ("binance","okx","bybit"):
-                        rows=_cache.get(symbol,[]) if source=="binance" else cache.get((source,symbol),[])
+                        rows=_cache.get(symbol,[]) if source=="binance" else cache.get((source,symbol))
+                        if rows is None:
+                            rows=await load_price(source,symbol)
                         price_count=len({r[0] for r in rows if end-18000*60<=r[0]<end})
                         ready=0
                         if source=="binance":
@@ -169,6 +172,9 @@ async def price_window(symbol,start,end,cache,sources=("okx","bybit")):
             cache[key]=rows
             if extra and not await save_price(source,symbol,rows):
                 log.warning('V99 alternative price persistence failed %s %s',source,symbol)
+            else:
+                # Persisted windows can be restored on demand instead of retaining all 40.
+                cache.pop(key,None)
         if len(rows)==18000 and all(r[0]==start+i*60 for i,r in enumerate(rows)): return source,rows
     return None,[]
 
