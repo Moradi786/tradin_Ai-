@@ -11,11 +11,12 @@ class Position:
     risk:float
     qty:float
     opened:int
+    targets:tuple=(2.,3.,5.)
     stage:int=0
     remaining:float=1.
     pnl:float=0.
 
-def replay(minutes, initial=10000., risk_fraction=.005, fee=.0015, slip=.0005, liquidate=False):
+def replay(minutes, initial=10000., risk_fraction=.005, fee=.0015, slip=.0005, liquidate=False, policy=None):
     """minutes yields (timestamp, bars, funding, candidates, causal_returns).
     bars maps symbol to (open,high,low,close); candidates are (symbol,model,stop).
     Funding maps symbol to rate at timestamp. All prices are trade-price proxies.
@@ -48,10 +49,14 @@ def replay(minutes, initial=10000., risk_fraction=.005, fee=.0015, slip=.0005, l
             if model not in ("G","F") or not admit(s,active,returns): continue
             entry=bars[s][0]*(1-slip); risk=stop-entry
             if not math.isfinite(stop) or risk<=0 or entry-5*risk<=0 or equity<=0: continue
-            if (2*fee+2*slip)*entry/risk>.5: continue
+            targets=(2.,3.,5.)
+            budget=.5
+            if policy is not None:
+                targets,budget=policy(s,t,model)
+            if (2*fee+2*slip)*entry/risk>budget: continue
             qty=min(equity*risk_fraction/risk,equity/3/entry)
             if sum(p.qty*p.remaining*bars[k][0] for k,p in active.items())+qty*entry>equity: continue
-            p=Position(s,entry,stop,risk,qty,t)
+            p=Position(s,entry,stop,risk,qty,t,targets=targets)
             slippage+=qty*(bars[s][0]-entry)
             charge=qty*entry*fee; fees+=charge; cash-=charge; p.pnl-=charge
             active[s]=p
@@ -60,8 +65,8 @@ def replay(minutes, initial=10000., risk_fraction=.005, fee=.0015, slip=.0005, l
             if h>=p.stop:
                 close(p,max(o,p.stop),p.remaining)
             else:
-                while p.stage<3 and l<=p.entry-(2,3,5)[p.stage]*p.risk:
-                    close(p,p.entry-(2,3,5)[p.stage]*p.risk,(.5,.25,.25)[p.stage])
+                while p.stage<3 and l<=p.entry-p.targets[p.stage]*p.risk:
+                    close(p,p.entry-p.targets[p.stage]*p.risk,(.5,.25,.25)[p.stage])
                     p.stage+=1
                     if p.stage==1:
                         p.stop=p.entry

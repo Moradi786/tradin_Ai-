@@ -1,0 +1,40 @@
+name: V101 frozen comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [v101-research]
+    paths: ['.github/workflows/v101-compare.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_v10*.py'
+      - run: pip install -r requirements.txt numpy
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49497665560
+          github-token: ${{ github.token }}
+          pattern: v100-*
+          path: development
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49502967000
+          github-token: ${{ github.token }}
+          pattern: holdout-*
+          path: holdout
+      - run: PYTHONPATH=.:tests python -u tests/v101_compare.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v101-frozen-report
+          path: v101-report.json
+          if-no-files-found: error
