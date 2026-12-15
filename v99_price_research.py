@@ -98,14 +98,14 @@ async def run(symbols):
             await asyncio.sleep(max(1,cycle+60-time.time()))
     async def report_health():
         # Independent coverage reporting; never certify research samples.
-        from v99_shadow import _cache
+        from v99_shadow import primary_history
         from v99_sources import validate
         while True:
             end=int(time.time()//3600)*3600
             for symbol in symbols:
                 try:
                     for source in ("binance","okx","bybit"):
-                        rows=_cache.get(symbol,[]) if source=="binance" else cache.get((source,symbol))
+                        rows=await primary_history(symbol) if source=="binance" else cache.get((source,symbol))
                         if rows is None:
                             rows=await load_price(source,symbol)
                         price_count=len({r[0] for r in rows if end-18000*60<=r[0]<end})
@@ -183,15 +183,15 @@ async def price_window(symbol,start,end,cache,sources=("okx","bybit")):
     return None,[]
 
 async def structure(symbols,cache):
-    from v99_shadow import detect,_cache
+    from v99_shadow import detect,primary_history
     from v99_sources import validate
     while True:
         end=int(time.time()//3600)*3600
         for symbol in symbols:
             try:
-                if validate(_cache.get(symbol,[]),end):
+                preferred=validate(await primary_history(symbol),end)
+                if preferred:
                     log.info("V99 preferred Binance complete %s",symbol)
-                preferred=validate(_cache.get(symbol,[]),end)
                 for venue in ("okx","bybit"):
                     # Keep standby prices warm even when the primary is healthy.
                     await asyncio.sleep(2)
@@ -218,7 +218,7 @@ async def structure(symbols,cache):
                     await tracker._execute("INSERT INTO v99_fallback_health VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,symbol) DO UPDATE SET window_end=excluded.window_end,observed=excluded.observed,price_minutes=excluded.price_minutes,flow_minutes=excluded.flow_minutes,research_ready=excluded.research_ready,signal_ready=excluded.signal_ready WHERE excluded.window_end>=v99_fallback_health.window_end",[source,symbol,end,int(time.time()),len(rows),observed_minutes,int(bool(selected)),0])
                     log.info("V99 fallback %s %s complete research=%s minutes=%s/1260 signal_ready=False",symbol,source,bool(selected),observed_minutes)
                     if not selected: continue
-                    if preferred or validate(_cache.get(symbol,[]),end): continue
+                    if preferred or validate(await primary_history(symbol),end): continue
                     from v99_signal_registry import register
                     for m,t,ref,stop in await asyncio.to_thread(detect,prices,delta):
                         await register(selected,symbol,m,t,ref,stop)
