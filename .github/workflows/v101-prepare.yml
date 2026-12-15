@@ -1,0 +1,37 @@
+name: V101 prepare holdout only
+on:
+  workflow_dispatch:
+  push:
+    branches: [v101-research]
+    paths: ['.github/workflows/v101-prepare.yml']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m unittest discover -s tests -p 'test_v100*.py'
+  prepare:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        symbol: [BTC, ETH, SOL, BCH, BNB, XRP, ADA, DOGE, LINK, LTC, AVAX, DOT, TRX, ATOM, ETC, NEAR, FIL, OP]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt numpy
+      - run: PYTHONPATH=.:tests python tests/v101_prepare.py ${{ matrix.symbol }}USDT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: holdout-${{ matrix.symbol }}
+          path: |
+            *USDT.npz
+            *USDT.json
+          if-no-files-found: error
