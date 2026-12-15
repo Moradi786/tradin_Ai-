@@ -64,8 +64,41 @@ def scan():
         print("Shadow windows",db.execute("SELECT COUNT(*) FROM observations").fetchone()[0])
 
 
+def archive_check():
+    """Delayed data-quality check only. Never count these as forward entries."""
+    from datetime import datetime, timezone
+    from v99_archive import seed
+    from v99_shadow import detect, SYMBOLS
+    from v99_sources import validate
+    from v100_oi_archive import load_day
+    end=(int(time.time())//86400-1)*86400
+    start=end-18000*60
+    day=datetime.fromtimestamp(end-1,timezone.utc).date().isoformat()
+    def one(base):
+        symbol=base+"USDT"
+        rows=seed(symbol,start,end)
+        if not validate(rows,end): raise ValueError("archive gap "+symbol)
+        setups=detect([r[:5] for r in rows],[r[5:] for r in rows])
+        oi=load_day(symbol,day) if setups else {}
+        context=features(rows,{},oi)
+        return dict(symbol=symbol,minutes=len(rows),context=context,
+                    setups=[dict(model=m,accepted=passes(m,context)) for m,*_ in setups])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        observations=list(pool.map(one,sorted(SYMBOLS)))
+    result=dict(mode="delayed_archive_check",end_exclusive=end,observed=int(time.time()),
+                funding_available=False,forward_entries=0,observations=observations)
+    with open("v100-archive-check.json","w") as out:
+        json.dump(result,out,allow_nan=False)
+    print("Validated delayed windows:",len(observations),"through",day,
+          "setups:",sum(len(r["setups"]) for r in observations))
+
+
 if __name__=="__main__":
     import sys
+    if "--archive-check" in sys.argv:
+        archive_check()
+        sys.exit(0)
     while True:
         scan()
         if "--watch" not in sys.argv: break

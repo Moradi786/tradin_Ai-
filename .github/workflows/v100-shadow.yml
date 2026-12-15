@@ -1,4 +1,4 @@
-name: V100 shadow observation
+name: V100 shadow observation and archive check
 on:
   workflow_dispatch:
     inputs:
