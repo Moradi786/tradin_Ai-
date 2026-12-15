@@ -2,15 +2,23 @@ name: V100 independent 2026
 on:
   workflow_dispatch:
   push:
-    branches: [v99-shadow]
+    branches: [v99-shadow, v100-offline-validation]
     paths: ['.github/workflows/v100-2026.yml']
+permissions:
+  contents: read
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m unittest discover -s tests -p 'test_v100*.py'
   prepare:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 10
       matrix:
         symbol: [BTC, ETH, SOL, BCH, BNB, XRP, ADA, DOGE, LINK, LTC, AVAX, DOT, TRX, ATOM, ETC, NEAR, FIL, APT, OP, ARB]
     steps:
