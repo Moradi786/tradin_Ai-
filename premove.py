@@ -234,6 +234,25 @@ def detect_premove(symbol: str, volume: Optional[dict],
     }
 
 
+def _cached_btc_returns():
+    # Reuse only fresh, already available closed 15m candles.
+    import time
+    candidates = [(stamp, rows) for (symbol, interval, limit), (stamp, rows) in core._candle_cache.items()
+                  if symbol == "BTCUSDT" and interval == "15m" and len(rows) >= 6
+                  and time.monotonic() - stamp <= 120]
+    if not candidates:
+        return None
+    rows = max(candidates, key=lambda item: item[0])[1][:-1]
+    return [num(row[4]) for row in rows[-5:]]
+
+
+def _relative_intraday(volume, btc_closes):
+    alt = (volume.get("closes") or [])[-5:]
+    if len(alt) != 5 or not btc_closes or min(alt + btc_closes) <= 0:
+        return False
+    return all(alt[-1] / alt[-1-n] > btc_closes[-1] / btc_closes[-1-n] for n in (1, 4))
+
+
 def detect_rotation(symbol: str, volume: Optional[dict],
                     flow: Optional[dict], oi: Optional[dict],
                     market: Optional[dict]) -> Optional[dict]:
@@ -285,6 +304,9 @@ def detect_rotation(symbol: str, volume: Optional[dict],
     if rel < ROTATION_REL_MIN or rel > ROTATION_REL_MAX:
         return None
     if alt_change > ROTATION_ALT_MAX_24H:
+        return None
+
+    if not _relative_intraday(volume, _cached_btc_returns()):
         return None
 
     # ۳) OI صعودی
@@ -363,6 +385,10 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
 
     # Avoid chasing an already extended short-term move.
     if abs(num(volume.get("price_move"))) > PREMOVE_MAX_PRICE_MOVE:
+        return None
+
+    btc_closes = _cached_btc_returns()
+    if not _relative_intraday(volume, btc_closes) or btc_closes[-1] / btc_closes[0] - 1 > -0.003:
         return None
 
     # ۴) حجم آلت رشد کرده باشد
