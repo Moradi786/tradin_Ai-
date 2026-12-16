@@ -24,7 +24,7 @@ class AlertQualityTests(unittest.TestCase):
             "netflow": 40.0,
             "source": "binance-taker",
         }
-        self.oi = {"change_pct": 0.8}
+        self.oi = {"change_pct": 0.8, "recent_oi": [100, 100.4, 100.8]}
 
     def test_early_alert_requires_volume_flow_oi_and_trend(self):
         self.assertTrue(core.early_watch(
@@ -34,6 +34,10 @@ class AlertQualityTests(unittest.TestCase):
     def test_early_alert_rejects_missing_or_opposite_bias(self):
         for bias in ([], [-0.2, -0.3, 0.24]):
             self.assertFalse(core.early_watch(dict(self.volume, recent_taker_bias=bias), {"volume": 1000}, self.flow, self.oi))
+
+    def test_early_alert_rejects_missing_or_falling_oi_history(self):
+        for history in ([], [100, 102, 101]):
+            self.assertFalse(core.early_watch(self.volume, {"volume": 1000}, self.flow, dict(self.oi, recent_oi=history)))
 
     def test_early_alert_rejects_insufficient_volume(self):
         self.assertFalse(core.early_watch(
