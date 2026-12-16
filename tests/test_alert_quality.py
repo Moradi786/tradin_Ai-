@@ -16,6 +16,7 @@ class AlertQualityTests(unittest.TestCase):
             "price_move": 0.2,
             "buy_ratio": 0.62,
             "trend": "UP",
+            "recent_taker_bias": [0.2, 0.3, 0.24],
         }
         self.flow = {
             "inflow": 70.0,
@@ -29,6 +30,10 @@ class AlertQualityTests(unittest.TestCase):
         self.assertTrue(core.early_watch(
             self.volume, {"volume": 1000}, self.flow, self.oi
         ))
+
+    def test_early_alert_rejects_missing_or_opposite_bias(self):
+        for bias in ([], [-0.2, -0.3, 0.24]):
+            self.assertFalse(core.early_watch(dict(self.volume, recent_taker_bias=bias), {"volume": 1000}, self.flow, self.oi))
 
     def test_early_alert_rejects_insufficient_volume(self):
         self.assertFalse(core.early_watch(
