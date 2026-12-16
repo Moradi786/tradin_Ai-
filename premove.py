@@ -103,7 +103,7 @@ BTCDUMP_ALT_MAX_24H = _float("BTCDUMP_ALT_MAX_24H", "12.0")
 
 # Conservative 15m pre-move filter: price must be near a recent range edge.
 PREMOVE_LEVEL_LOOKBACK = int(os.getenv("PREMOVE_LEVEL_LOOKBACK", "12"))
-PREMOVE_LEVEL_DISTANCE_PCT = _float("PREMOVE_LEVEL_DISTANCE_PCT", "1.0")
+PREMOVE_LEVEL_DISTANCE_PCT = _float("PREMOVE_LEVEL_DISTANCE_PCT", "0.5")
 PREMOVE_VOLUME_MAX = _float("PREMOVE_VOLUME_MAX", "2.5")
 
 
@@ -209,6 +209,11 @@ def detect_premove(symbol: str, volume: Optional[dict],
     price = num(volume.get("price"))
     if price <= 0 or recent_high <= 0 or recent_low <= 0:
         return None
+    # Require recent range compression relative to the preceding window.
+    if len(highs) >= 2 * lookback and len(lows) >= 2 * lookback:
+        previous_range = max(num(x) for x in highs[-2*lookback:-lookback]) - min(num(x) for x in lows[-2*lookback:-lookback])
+        if previous_range <= 0 or recent_high - recent_low > previous_range:
+            return None
     if direction == "BULLISH":
         distance_pct = (recent_high - price) / price * 100
         if price >= recent_high or distance_pct > PREMOVE_LEVEL_DISTANCE_PCT:
@@ -354,6 +359,10 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
     if rel < BTCDUMP_REL_MIN or rel > BTCDUMP_REL_MAX:
         return None
     if alt_change > BTCDUMP_ALT_MAX_24H:
+        return None
+
+    # Avoid chasing an already extended short-term move.
+    if abs(num(volume.get("price_move"))) > PREMOVE_MAX_PRICE_MOVE:
         return None
 
     # ۴) حجم آلت رشد کرده باشد
