@@ -1511,6 +1511,7 @@ async def volume_analysis(symbol: str) -> Optional[dict]:
 
     return {
         "price": close_price,
+        "recent_taker_bias": [(2 * num(x[10]) / num(x[7]) - 1) if num(x[7]) > 0 else 0 for x in data[-4:-1]],
         # کندل‌های بسته‌شده برای WEAKENING تا دوباره klines نگیرد.
         "closes": [num(x[4]) for x in data[:-1]],
         # Candle extremes from the same closed 15m data; no extra exchange request.
@@ -2341,6 +2342,9 @@ def early_watch(volume: Optional[dict], lwc: Optional[dict],
     if ratio > 0 and buy_ratio < 0.55:
         return False
     if ratio < 0 and buy_ratio > 0.45:
+        return False
+    biases = volume.get("recent_taker_bias") or []
+    if len(biases) != 3 or sum(b * ratio > 0 for b in biases) < 2:
         return False
     if REQUIRE_TREND:
         if ratio > 0 and volume["trend"] != "UP":
