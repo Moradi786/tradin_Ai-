@@ -68,6 +68,19 @@ async def analyze(symbol, volume):
         return {"kind": "BREAKOUT", "direction": "SHORT", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
+    # Neutral watch is a fallback; directional alerts retain priority.
+    if vol_ratio >= LEVEL_WATCH_VOLUME_RATIO:
+        nearby = []
+        if price >= support and support_distance <= LEVEL_NEAR_PCT:
+            nearby.append((support_distance, "SUPPORT"))
+        if price <= resistance and resistance_distance <= LEVEL_NEAR_PCT:
+            nearby.append((resistance_distance, "RESISTANCE"))
+        if nearby:
+            distance, level_type = min(nearby)
+            return {"kind": "WATCH", "direction": "", "level_type": level_type,
+                    "support": support, "resistance": resistance, "price": price,
+                    "distance_pct": distance, "volume_ratio": vol_ratio,
+                    "buy_ratio": buy_ratio, "close": close}
     return None
 
 
