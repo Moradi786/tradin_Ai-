@@ -512,7 +512,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
-            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"))
+            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []))
             sides = set()
             for candidate in (level_signal, pre, rot, dump):
                 side = (candidate or {}).get("direction")
