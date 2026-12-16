@@ -50,7 +50,7 @@ WEAKENING_RSI_LOOKBACK = int(os.getenv("WEAKENING_RSI_LOOKBACK", "3"))
 
 async def detect_weakening(symbol: str, flow: Optional[dict],
                            oi: Optional[dict],
-                           closes: Optional[list] = None) -> Optional[dict]:
+                           closes: Optional[list] = None, volumes: Optional[list] = None) -> Optional[dict]:
     """
     اگر حرکت در حال مردن باشد دیکشنری برمی‌گرداند:
       {
@@ -74,9 +74,13 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         if len(data) < 30:
             return None
         closes = [num(x[4]) for x in data[:-1]]
+        volumes = [num(x[5]) for x in data[-7:-1]]
 
     if len(closes) < 30:
         return None
+    if volumes is not None:
+        if len(volumes) < 6 or min(volumes[-6:]) <= 0 or sum(volumes[-3:]) >= sum(volumes[-6:-3]):
+            return None
 
     current = rsi(closes)
     previous = rsi(closes[:-max(1, WEAKENING_RSI_LOOKBACK)])
