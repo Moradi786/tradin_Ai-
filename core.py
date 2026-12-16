@@ -223,7 +223,7 @@ OKX_CONCURRENCY = _int("OKX_CONCURRENCY", "3")
 OI_PERIOD = os.getenv("OI_PERIOD", "15m")
 OI_LOOKBACK = _int("OI_LOOKBACK", "5")
 
-# اگر true شود، LONG فقط با OI صعودی و SHORT فقط با OI نزولی.
+# اگر true شود، هر دو جهت LONG و SHORT به افزایش OI نیاز دارند.
 REQUIRE_OI_RISING = _bool("REQUIRE_OI_RISING")
 
 # ------------------------------------------------------------
@@ -2499,7 +2499,7 @@ def detect_signal(rsi_data, volume, flow, btc, market,
     oi_ok_long = oi_ok_short = True
     if REQUIRE_OI_RISING and oi:
         oi_ok_long = oi["change_pct"] > 0
-        oi_ok_short = oi["change_pct"] < 0
+        oi_ok_short = oi["change_pct"] > 0
 
     fg_ok_long = fg_ok_short = True
     if fg:
