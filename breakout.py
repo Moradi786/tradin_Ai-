@@ -47,12 +47,12 @@ async def analyze(symbol, volume):
     # a directional buying/selling bias; the signal does not wait for candle close
     # beyond support/resistance.
     if vol_ratio >= LEVEL_WATCH_VOLUME_RATIO:
-        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.50:
+        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.55:
             return {"kind": "EARLY", "direction": "LONG", "level_type": "SUPPORT",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": support_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
-        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.50:
+        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.45:
             return {"kind": "EARLY", "direction": "SHORT", "level_type": "RESISTANCE",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": resistance_distance, "volume_ratio": vol_ratio,
@@ -60,11 +60,11 @@ async def analyze(symbol, volume):
 
     # Optional later confirmation remains available if price moves beyond a level.
     buffer = BREAKOUT_BUFFER_PCT / 100.0
-    if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.52:
+    if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.55 and price > resistance:
         return {"kind": "BREAKOUT", "direction": "LONG", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
-    if close < support * (1 - buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio <= 0.48:
+    if close < support * (1 - buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio <= 0.45 and price < support:
         return {"kind": "BREAKOUT", "direction": "SHORT", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
