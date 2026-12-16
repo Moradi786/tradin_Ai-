@@ -12,6 +12,7 @@ class BtcDumpRotationTests(unittest.TestCase):
             "price_move": 0.4,
             "buy_ratio": 0.62,
             "trend": "UP",
+            "closes": [100, 100.1, 100.2, 100.3, 100.4],
         }
         self.flow = {
             "inflow": 70.0,
@@ -34,7 +35,7 @@ class BtcDumpRotationTests(unittest.TestCase):
             BTCDUMP_VOLUME_MIN=1.3,
             PREMOVE_OI_MIN=0.5,
             PREMOVE_FLOW_RATIO=0.05,
-        ), patch.object(core, "REQUIRE_TREND", True), patch.dict(
+        ), patch.object(premove, "_cached_btc_returns", return_value=[100, 99.9, 99.8, 99.7, 99.5]), patch.object(core, "REQUIRE_TREND", True), patch.dict(
             core.tickers_cache, {"data": self.tickers}
         ):
             return premove.detect_btc_dump(
@@ -50,6 +51,10 @@ class BtcDumpRotationTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["direction"], "BULLISH")
         self.assertAlmostEqual(result["rel_btc"], ((1.03 / 0.98) - 1) * 100.0)
+
+    def test_rejects_missing_alt_history(self):
+        self.volume.pop("closes")
+        self.assertIsNone(self.detect())
 
     def test_rejects_weak_buy_pressure(self):
         volume = dict(self.volume, buy_ratio=0.49)
