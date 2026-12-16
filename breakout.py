@@ -18,9 +18,9 @@ def _num(value, default=0.0):
         return default
 
 
-async def analyze(symbol, volume):
+async def analyze(symbol, volume, flow=None):
     """Use 4h support/resistance for early directional signals; breakout is secondary."""
-    from core import klines
+    from core import klines, flow_direction, atr_from_rows
 
     rows = await klines(symbol, "4h", LEVEL_LOOKBACK + 5)
     if not rows or len(rows) < LEVEL_LOOKBACK + 2:
@@ -43,23 +43,25 @@ async def analyze(symbol, volume):
     support_distance = abs(price - support) / support * 100
     resistance_distance = abs(resistance - price) / resistance * 100
 
+    flow_side = flow_direction(flow)
     # Send directional signals BEFORE a breakout. Require volume expansion and
     # a directional buying/selling bias; the signal does not wait for candle close
     # beyond support/resistance.
     if vol_ratio >= LEVEL_WATCH_VOLUME_RATIO:
-        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.55:
+        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.55 and flow_side == "BULLISH":
             return {"kind": "EARLY", "direction": "LONG", "level_type": "SUPPORT",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": support_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
-        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.45:
+        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.45 and flow_side == "BEARISH":
             return {"kind": "EARLY", "direction": "SHORT", "level_type": "RESISTANCE",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": resistance_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
 
     # Optional later confirmation remains available if price moves beyond a level.
-    buffer = BREAKOUT_BUFFER_PCT / 100.0
+    atr = atr_from_rows(prior)
+    buffer = max(BREAKOUT_BUFFER_PCT / 100.0, 0.1 * (atr or 0) / close)
     if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.55 and price > resistance:
         return {"kind": "BREAKOUT", "direction": "LONG", "support": support,
                 "resistance": resistance, "price": price, "close": close,
