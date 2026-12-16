@@ -95,6 +95,11 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         len(recent) >= 4 and recent[-1] < min(recent[:-1])
     )
 
+    # Price/RSI divergence is additional evidence, not a reversal guarantee.
+    prior_price = num(closes[-1-max(1, WEAKENING_RSI_LOOKBACK)])
+    bearish_divergence = recent[-1] > prior_price and current < previous
+    bullish_divergence = recent[-1] < prior_price and current > previous
+
     # دادهٔ OI و FLOW هر دو باید موجود و تأییدکننده باشند.
     if not oi or oi.get("change_pct") is None or not flow:
         return None
@@ -109,7 +114,7 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous >= WEAKENING_RSI_HIGH
         and current <= previous - WEAKENING_RSI_DROP
         and oi_falling
-        and (flow_dir == "BEARISH" or (flow_dir == "NEUTRAL" and price_confirmation_down))
+        and (flow_dir == "BEARISH" or (flow_dir == "NEUTRAL" and (price_confirmation_down or bearish_divergence)))
         and (not core.REQUIRE_TREND or trend == "UP")
     ):
         return {
@@ -123,7 +128,7 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous <= WEAKENING_RSI_LOW
         and current >= previous + WEAKENING_RSI_DROP
         and oi_falling
-        and (flow_dir == "BULLISH" or (flow_dir == "NEUTRAL" and price_confirmation_up))
+        and (flow_dir == "BULLISH" or (flow_dir == "NEUTRAL" and (price_confirmation_up or bullish_divergence)))
         and (not core.REQUIRE_TREND or trend == "DOWN")
     ):
         return {
