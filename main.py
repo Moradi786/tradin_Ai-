@@ -659,6 +659,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             )
             if not direction or (sides and direction not in sides):
                 return
+            # Legacy-only entry filter: avoid chasing a large closed candle.
+            entry_price = float(volume.get("price") or 0)
+            entry_atr = float(volume.get("atr") or 0)
+            if entry_price <= 0 or entry_atr <= 0 or abs(float(volume.get("price_move") or 0)) * entry_price / 100 > 1.5 * entry_atr:
+                return
             if weak:
                 return
 
