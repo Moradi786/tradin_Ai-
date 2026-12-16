@@ -73,7 +73,7 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         data = await klines(symbol, "15m", 60)
         if len(data) < 30:
             return None
-        closes = [num(x[4]) for x in data]
+        closes = [num(x[4]) for x in data[:-1]]
 
     if len(closes) < 30:
         return None
@@ -109,7 +109,7 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous >= WEAKENING_RSI_HIGH
         and current <= previous - WEAKENING_RSI_DROP
         and oi_falling
-        and flow_dir in ("BEARISH", "NEUTRAL")
+        and (flow_dir == "BEARISH" or (flow_dir == "NEUTRAL" and price_confirmation_down))
         and (not core.REQUIRE_TREND or trend == "UP")
     ):
         return {
@@ -123,7 +123,7 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous <= WEAKENING_RSI_LOW
         and current >= previous + WEAKENING_RSI_DROP
         and oi_falling
-        and flow_dir in ("BULLISH", "NEUTRAL")
+        and (flow_dir == "BULLISH" or (flow_dir == "NEUTRAL" and price_confirmation_up))
         and (not core.REQUIRE_TREND or trend == "DOWN")
     ):
         return {
