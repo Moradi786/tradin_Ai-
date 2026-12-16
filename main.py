@@ -508,7 +508,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             # SUPPORT / RESISTANCE EARLY WARNING + BREAKOUT
             # ==========================
             # هشدار نزدیک سطح، سپس تأیید شکست با بسته‌شدن کندل 15m
-            level_signal = await breakout.analyze(symbol, volume)
+            level_signal = await breakout.analyze(symbol, volume, flow_coin)
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
