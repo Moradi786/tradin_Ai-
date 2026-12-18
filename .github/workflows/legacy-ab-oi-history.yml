@@ -1,0 +1,23 @@
+name: Legacy 90-day OI comparison
+on:
+  push:
+    branches: [legacy-ab-oi-history]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oi-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python legacy_ab_oi_backtest.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-ab-oi-90d
+          path: legacy_ab_oi_90d.json
