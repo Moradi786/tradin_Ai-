@@ -223,7 +223,7 @@ OKX_CONCURRENCY = _int("OKX_CONCURRENCY", "3")
 OI_PERIOD = os.getenv("OI_PERIOD", "15m")
 OI_LOOKBACK = _int("OI_LOOKBACK", "5")
 
-# اگر true شود، LONG فقط با OI صعودی و SHORT فقط با OI نزولی.
+# اگر true شود، هر دو جهت LONG و SHORT به افزایش OI نیاز دارند.
 REQUIRE_OI_RISING = _bool("REQUIRE_OI_RISING")
 
 # ------------------------------------------------------------
@@ -618,6 +618,7 @@ async def bybit_open_interest(symbol: str) -> Optional[dict]:
 
     return {
         "current": last,
+        "recent_oi": [num(row.get("openInterest")) for row in reversed(rows[:3])],
         "change_pct": (last - first) / first * 100,
         "candles": len(rows),
         "period": "15m",
@@ -1511,6 +1512,8 @@ async def volume_analysis(symbol: str) -> Optional[dict]:
 
     return {
         "price": close_price,
+        "recent_volume": [num(x[5]) for x in data[-7:-1]],
+        "recent_taker_bias": [(2 * num(x[10]) / num(x[7]) - 1) if num(x[7]) > 0 else 0 for x in data[-4:-1]],
         # کندل‌های بسته‌شده برای WEAKENING تا دوباره klines نگیرد.
         "closes": [num(x[4]) for x in data[:-1]],
         # Candle extremes from the same closed 15m data; no extra exchange request.
@@ -1763,6 +1766,7 @@ async def binance_open_interest(symbol: str) -> Optional[dict]:
 
     data = {
         "current": last,
+        "recent_oi": [num(row.get("sumOpenInterest")) for row in rows[-3:]],
         "change_pct": (last - first) / first * 100,
         "candles": len(rows),
         "period": OI_PERIOD,
@@ -2329,6 +2333,9 @@ def early_watch(volume: Optional[dict], lwc: Optional[dict],
         return False
     if not oi or num(oi.get("change_pct")) < 0.5:
         return False
+    history = oi.get("recent_oi") or []
+    if len(history) != 3 or not (0 < history[0] <= history[1] < history[2]):
+        return False
     if not flow:
         return False
     total = num(flow.get("inflow")) + num(flow.get("outflow"))
@@ -2341,6 +2348,9 @@ def early_watch(volume: Optional[dict], lwc: Optional[dict],
     if ratio > 0 and buy_ratio < 0.55:
         return False
     if ratio < 0 and buy_ratio > 0.45:
+        return False
+    biases = volume.get("recent_taker_bias") or []
+    if len(biases) != 3 or sum(b * ratio > 0 for b in biases) < 2:
         return False
     if REQUIRE_TREND:
         if ratio > 0 and volume["trend"] != "UP":
@@ -2499,7 +2509,7 @@ def detect_signal(rsi_data, volume, flow, btc, market,
     oi_ok_long = oi_ok_short = True
     if REQUIRE_OI_RISING and oi:
         oi_ok_long = oi["change_pct"] > 0
-        oi_ok_short = oi["change_pct"] < 0
+        oi_ok_short = oi["change_pct"] > 0
 
     fg_ok_long = fg_ok_short = True
     if fg:

@@ -508,11 +508,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             # SUPPORT / RESISTANCE EARLY WARNING + BREAKOUT
             # ==========================
             # هشدار نزدیک سطح، سپس تأیید شکست با بسته‌شدن کندل 15m
-            level_signal = await breakout.analyze(symbol, volume)
+            level_signal = await breakout.analyze(symbol, volume, flow_coin)
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
-            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"))
+            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []))
             sides = set()
             for candidate in (level_signal, pre, rot, dump):
                 side = (candidate or {}).get("direction")
@@ -658,6 +658,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 strict_analysis=strict_analysis,
             )
             if not direction or (sides and direction not in sides):
+                return
+            # Legacy-only entry filter: avoid chasing a large closed candle.
+            entry_price = float(volume.get("price") or 0)
+            entry_atr = float(volume.get("atr") or 0)
+            if entry_price <= 0 or entry_atr <= 0 or abs(float(volume.get("price_move") or 0)) * entry_price / 100 > 1.5 * entry_atr:
                 return
             if weak:
                 return

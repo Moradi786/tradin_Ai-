@@ -12,6 +12,7 @@ class RotationSignalQualityTests(unittest.TestCase):
             "price_move": 0.2,
             "buy_ratio": 0.62,
             "trend": "UP",
+            "closes": [100, 101, 102, 103, 104],
         }
         self.flow = {"inflow": 70.0, "outflow": 30.0, "netflow": 40.0}
         self.oi = {"change_pct": 0.8}
@@ -35,7 +36,7 @@ class RotationSignalQualityTests(unittest.TestCase):
             PREMOVE_MAX_PRICE_MOVE=0.8,
             PREMOVE_OI_MIN=0.5,
             PREMOVE_FLOW_RATIO=0.05,
-        ), patch.object(core, "REQUIRE_TREND", True), patch.dict(
+        ), patch.object(premove, "_cached_btc_returns", return_value=[100, 100.1, 100.2, 100.3, 100.4]), patch.object(core, "REQUIRE_TREND", True), patch.dict(
             core.tickers_cache, {"data": self.tickers}
         ):
             return premove.detect_rotation(
@@ -50,6 +51,10 @@ class RotationSignalQualityTests(unittest.TestCase):
         self.assertAlmostEqual(result["rel_btc"], expected)
         self.assertEqual(result["alt_change"], 3.0)
         self.assertEqual(result["btc_change"], 2.0)
+
+    def test_rejects_missing_alt_history(self):
+        self.volume.pop("closes")
+        self.assertIsNone(self.detect())
 
     def test_rejects_rotation_when_usdt_dominance_is_rising(self):
         market = {
