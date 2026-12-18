@@ -14,8 +14,8 @@ class ConservativePreMoveTests(unittest.TestCase):
             "buy_ratio": 0.62,
             "trend": "UP",
             "closes": [99.0] * 30,
-            "highs": [100.0] * 12,
-            "lows": [95.0] * 12,
+            "highs": [101.0] * 12 + [100.0] * 12,
+            "lows": [94.0] * 12 + [95.0] * 12,
         }
         self.flow = {"inflow": 70.0, "outflow": 30.0, "netflow": 40.0}
         self.oi = {"change_pct": 0.8}
@@ -45,6 +45,10 @@ class ConservativePreMoveTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["direction"], "BULLISH")
         self.assertEqual(result["setup"], "NEAR_BREAKOUT")
+
+    def test_missing_previous_compression_window_is_not_confirmation(self):
+        volume = dict(self.volume, highs=[100.0] * 12, lows=[95.0] * 12)
+        self.assertIsNone(self.detect(volume=volume))
 
     def test_rejects_price_far_from_breakout_level(self):
         volume = dict(self.volume, price=97.0)
