@@ -1,0 +1,15 @@
+# Legacy alert comparison (paper observation only)
+Reference rule versions: old 0df406fdf9a9a9d3a6d7f4dfcffda36930e8fc8b and improved 4036c2e9c012b18d6b56dd25d42f861401901452. The reference package contains only the previous rules; it shares unchanged helper functions and receives the same current data as the improved version.
+
+## Historical
+The GitHub workflow **Legacy 90-day comparison** replays 90 days on five fixed liquid Binance futures symbols, with closed 15m/4h candles, 20-level lookback, cooldown and exact horizon labels. The historical flow input is a candle-derived taker-flow proxy, not the original CryptoMeter/OKX or exact live snapshots. It audits Level Early, Level Watch and Breakout independently from other alerts. Seven other alerts are expressly unavailable in this archive-only test, because original point-in-time OI, money-flow, dominance, trend and other confirmation snapshots have not been reconstructed. Never interpret zero unavailable signals as zero false signals. Check matched vs expected frame coverage and separate missing results from losses.
+
+## Live
+On the existing service, the first successful Turso initialization starts one seven-day candidate collection plus one day of outcome collection. Disable with ALERT_AB_ENABLED=0. Separate tables legacy_ab_runs, legacy_ab_frames, legacy_ab_alerts; old and new identify each observation by version, symbol, kind, direction and verified closed candle. No old alerts are delivered and no orders are placed. Existing signal tables and V7/V99 code are unchanged. The shadow has no extra exchange requests; writes batched in bounded memory, only once per symbol/candle. Binance-formatted close times are required to avoid mixing incompatible fallback price series. Missing outcomes are null; no later price is substituted. Hourly summaries are in Render logs as LEGACY_AB report, including coverage and count/positive/scored for 1h/4h/24h. Candidates are sampled before live delivery/cooldown and AI. Final LONG/SHORT are compared only when shared RSI/strict inputs are available in the existing scanner; final_evaluated coverage reveals omissions (including conflict suppression on the active path). This is a rule-stage comparison, not a reconstruction of actual Telegram delivery frequency. Record actual deployment timestamp and examine RAM separately in Render Metrics. Do not change service plan or database credentials for the trial.
+
+## Fixed outcomes for each horizon
+- Directional (PRE, LEVEL_EARLY, BREAKOUT, LONG, SHORT): signed price change at exact close; WIN >=1.5%, LOSS <=-1.5%, otherwise FLAT.
+- ROT/DUMP: relative return to BTC using same-time price observations; no BTC match => missing.
+- EARLY/LEVEL_WATCH: absolute endpoint move >=2% => MOVE; otherwise NO_MOVE.
+- WEAK: continuation in the original direction >=1.5% => CONTINUATION; otherwise NO_CONTINUATION. Not a reversal or trade-profit measure.
+- Report all counts and coverage. Positive rates alone are not sufficient for choosing a version; compare sample size, false positives, missed events, delivery and market regime. A seven-day test is preliminary.

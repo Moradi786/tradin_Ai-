@@ -18,11 +18,12 @@ def _num(value, default=0.0):
         return default
 
 
-async def analyze(symbol, volume, flow=None):
+async def analyze(symbol, volume, flow=None, *, rows=None):
     """Use 4h support/resistance for early directional signals; breakout is secondary."""
     from core import klines, flow_direction, atr_from_rows
 
-    rows = await klines(symbol, "4h", LEVEL_LOOKBACK + 5)
+    if rows is None:
+        rows = await klines(symbol, "4h", LEVEL_LOOKBACK + 5)
     if not rows or len(rows) < LEVEL_LOOKBACK + 2:
         return None
 

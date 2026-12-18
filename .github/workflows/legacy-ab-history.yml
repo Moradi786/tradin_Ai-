@@ -1,0 +1,26 @@
+name: Legacy 90-day comparison
+on:
+  push:
+    branches: [legacy-ab-evaluation]
+    paths:
+      - legacy_ab_backtest.py
+      - .github/workflows/legacy-ab-history.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  level-proxy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python legacy_ab_backtest.py --days 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-ab-90d
+          path: legacy_ab_90d.json
