@@ -30,6 +30,7 @@ import telemenu
 import tracker
 import weakening
 import breakout
+import alert_ab
 from liquidity import liquidity_report
 from core import *  # noqa: F401,F403  (پیکربندی، دیتا، منطق سیگنال)
 
@@ -508,11 +509,17 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             # SUPPORT / RESISTANCE EARLY WARNING + BREAKOUT
             # ==========================
             # هشدار نزدیک سطح، سپس تأیید شکست با بسته‌شدن کندل 15m
-            level_signal = await breakout.analyze(symbol, volume, flow_coin)
+            level_rows = await klines(symbol, "4h", breakout.LEVEL_LOOKBACK + 5)
+            level_signal = await breakout.analyze(symbol, volume, flow_coin, rows=level_rows)
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
             weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []))
+            comparison_frame = None
+            try:
+                comparison_frame = await alert_ab.begin(symbol, volume, lwc_coin, flow_coin, oi, market, level_rows, pre, rot, dump, weak, level_signal)
+            except Exception as exc:
+                log.warning("LEGACY_AB sample skipped: %s", type(exc).__name__)
             sides = set()
             for candidate in (level_signal, pre, rot, dump):
                 side = (candidate or {}).get("direction")
@@ -653,6 +660,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             rsi_data = await all_rsi(symbol)
 
             strict_analysis = await strict_market_analysis(symbol) if STRICT_SIGNAL_MODE else None
+            alert_ab.final(comparison_frame, rsi_data, volume, flow_coin, btc, market, oi, fg, strict_analysis)
             direction = detect_signal(
                 rsi_data, volume, flow_coin, btc, market, oi, fg,
                 strict_analysis=strict_analysis,
@@ -814,6 +822,8 @@ async def scan() -> None:
           for symbol, quote_volume, lwc_coin in candidates)
     )
 
+    await alert_ab.flush()
+
     # پاک‌سازی دوره‌ای کش‌های per-symbol
     prune_cache(flow_cache, FLOW_INTERVAL * 4)
     prune_cache(oi_cache, FLOW_INTERVAL * 4)
@@ -856,6 +866,7 @@ async def lifespan(app_instance: FastAPI):
     diagnostics_task = asyncio.create_task(deferred_diagnostics())
     api_probe_task = asyncio.create_task(api_market_probe())
     await tracker.init_db()
+    await alert_ab.init()
     await v7_tracker.init()
     await v99_shadow.init()
     await v99_probe.run()

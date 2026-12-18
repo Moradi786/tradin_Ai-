@@ -1510,7 +1510,15 @@ async def volume_analysis(symbol: str) -> Optional[dict]:
     trend = await trend_direction(symbol)
     atr = atr_from_rows(data[:-1])
 
+    audit_candle_ts = None
+    try:
+        start_ms, end_ms = int(candle[0]), int(candle[6])
+        if end_ms == start_ms + 899999 and int(candle[8]) > 0 and 0 <= taker_buy <= current_quote_volume and current_quote_volume > 0:
+            audit_candle_ts = (end_ms + 1) // 1000
+    except (ValueError, TypeError, IndexError):
+        pass
     return {
+        "audit_candle_ts": audit_candle_ts,
         "price": close_price,
         "recent_volume": [num(x[5]) for x in data[-7:-1]],
         "recent_taker_bias": [(2 * num(x[10]) / num(x[7]) - 1) if num(x[7]) > 0 else 0 for x in data[-4:-1]],
