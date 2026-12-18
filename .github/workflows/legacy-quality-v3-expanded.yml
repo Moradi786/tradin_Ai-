@@ -1,0 +1,23 @@
+name: Legacy quality v3 expanded OI validation
+on:
+  push:
+    branches: [legacy-quality-v3-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  added-symbols:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python quality_v3_oi_backtest.py --end 2026-12-16 --symbols BNBUSDT XRPUSDT ADAUSDT DOGEUSDT LINKUSDT --output quality_v3_expanded_oi_90d.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-v3-expanded-oi
+          path: quality_v3_expanded_oi_90d.json
