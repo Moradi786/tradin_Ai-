@@ -1,0 +1,53 @@
+name: Legacy quality v3 comparison
+on:
+  push:
+    branches: [legacy-quality-v3]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  level:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python quality_v3_backtest.py --days 90 --end 2026-12-16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-v3-levels
+          path: quality_v3_levels_90d.json
+  oi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python quality_v3_oi_backtest.py --end 2026-12-16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-v3-oi
+          path: quality_v3_oi_90d.json
+  conditional-missing-market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python quality_v3_conditional.py --end 2026-12-16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-v3-conditional-only
+          path: quality_v3_conditional_90d.json

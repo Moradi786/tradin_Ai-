@@ -44,11 +44,11 @@ class DataTests(unittest.TestCase):
 
 class RuleTests(unittest.IsolatedAsyncioTestCase):
     async def test_early(self):
-        v=volume()
+        v=dict(volume(),last_high=101.1,last_low=99.9)
         with patch.object(core,"REQUIRE_TREND",True),patch.object(core,"EARLY_VOLUME_RATIO",2.5):
             self.assertTrue(core.early_watch(v,None,F,OI))
             self.assertFalse(core.early_watch(v,None,F,dict(OI,quality_ts=T-2700)))
-            self.assertFalse(core.early_watch(dict(v,close_location=.2),None,F,OI))
+            self.assertFalse(core.early_watch(dict(v,last_high=100.5,last_low=100.2),None,F,OI))
     async def test_pre_move_four_checks(self):
         v=dict(volume(),volume_ratio=1.6,highs=[102]*17+[100.7]*12,lows=[98]*17+[99.5]*12)
         with patch.object(core,"VOLUME_MULTIPLIER",2),patch.object(premove,"rsi",side_effect=[55,50]):

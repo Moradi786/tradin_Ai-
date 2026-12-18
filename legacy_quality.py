@@ -160,3 +160,45 @@ def btc_reference(rows,as_of=None):
     if not data or any(taker_ratio(row) is None for row in data):
         return None
     return {"ts":int(data[-1][0])//1000+900,"closes":[float(row[4]) for row in data]}
+
+
+def compact_body(volume,limit=1.0):
+    p,o,atr=map(finite,(volume.get("price"),volume.get("last_open"),volume.get("atr")))
+    return all(v is not None for v in (p,o,atr)) and min(p,o,atr)>0 and abs(p-o)<=limit*atr
+
+
+def early_activity(volume):
+    """Neutral activity warning; price need not close in flow direction."""
+    atr,high,low,avg=map(finite,(volume.get("atr"),volume.get("last_high"),volume.get("last_low"),volume.get("average_volume")))
+    recent=[finite(x) for x in volume.get("recent_volume",[])]
+    if any(v is None for v in (atr,high,low,avg)) or min(atr,avg)<=0 or high<low:
+        return False
+    if len(recent)<3 or any(v is None or v<0 for v in recent[-3:]):
+        return False
+    return compact_body(volume,1.5) and high-low>=.5*atr and sum(recent[-3:-1])>=1.5*avg
+
+
+def pre_response(volume,direction):
+    """A pre-breakout setup needs containment, not a fully confirmed entry."""
+    if not volume.get("quality_inputs"):
+        return response(volume,direction)
+    loc=finite(volume.get("close_location"))
+    if loc is None or not 0<=loc<=1 or not compact_body(volume,1.0):
+        return False
+    return loc>=.5 if direction in ("LONG","BULLISH") else loc<=.5
+
+
+def level_interaction(volume,level,side):
+    """A neutral watch requires a recent approach or actual intrabar contact."""
+    if not volume.get("quality_inputs"):
+        return True
+    p,low,high,atr=map(finite,(volume.get("price"),volume.get("last_low"),volume.get("last_high"),volume.get("atr")))
+    closes=[finite(x) for x in volume.get("closes",[])[-5:]]
+    if any(x is None for x in (p,low,high,atr)) or min(p,low,high,atr,level)<=0 or len(closes)!=5 or any(x is None or x<=0 for x in closes):
+        return False
+    # Contact within 0.2% or a quarter ATR, whichever is smaller.
+    tolerance=min(.002*level,.25*atr)
+    contact=(low<=level+tolerance) if side=="SUPPORT" else (high>=level-tolerance)
+    # A preceding close was materially farther away; use only past closes.
+    approach=abs(closes[0]-level)-abs(p-level)>=min(.001*level,.25*atr)
+    return contact or approach

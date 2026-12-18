@@ -2302,7 +2302,12 @@ def early_watch(volume: Optional[dict], lwc: Optional[dict],
     if abs(ratio) < max(flow_threshold(flow, EARLY_FLOW_RATIO), 0.08):
         return False
     direction = "BULLISH" if ratio>0 else "BEARISH"
-    if not lq.pressure(volume,direction) or not lq.response(volume,direction):
+    if not lq.pressure(volume,direction):
+        return False
+    # EARLY is neutral: no need to demand the candle already closes in
+    # the anticipated direction. Require genuine activity, limited extension
+    # and a meaningful recent range instead of a directional entry trigger.
+    if volume.get("quality_inputs") and not lq.early_activity(volume):
         return False
     buy_ratio = num(volume.get("buy_ratio"), 0.5)
     if ratio > 0 and buy_ratio < 0.55:

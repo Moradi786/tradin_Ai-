@@ -143,11 +143,11 @@ def detect_premove(symbol: str, volume: Optional[dict],
     checks = {}
 
     # ۱) حجم در حال رشد (ولی زیر آستانهٔ سیگنال نهایی)
-    checks["volume"] = (
-        PREMOVE_VOLUME_MIN
-        <= volume["volume_ratio"]
-        < core.VOLUME_MULTIPLIER
-    )
+    checks["volume"] = PREMOVE_VOLUME_MIN <= volume["volume_ratio"] <= PREMOVE_VOLUME_MAX
+    if volume["volume_ratio"] >= core.VOLUME_MULTIPLIER:
+        # A controlled volume expansion may precede a break, but only
+        # while price remains compressed. No chase of the expanding bar.
+        checks["volume"] = checks["volume"] and lq.compact_body(volume,.5)
 
     # ۲) OI صعودی = افزایش پوزیشن‌های باز؛ به‌تنهایی جهت پول را ثابت نمی‌کند
     change=lq.oi_change(oi,volume)
@@ -186,7 +186,7 @@ def detect_premove(symbol: str, volume: Optional[dict],
         # پول، نسبت خرید و مومنتوم باید هم‌جهت باشند.
         return None
 
-    if not lq.pressure(volume,direction) or not lq.response(volume,direction):
+    if not lq.pressure(volume,direction) or not lq.pre_response(volume,direction):
         return None
 
     # --- فیلتر روند EMA200: حالت محافظه‌کار فقط هم‌جهت روند ---
@@ -213,13 +213,19 @@ def detect_premove(symbol: str, volume: Optional[dict],
         previous_range = max(num(x) for x in highs[-2*lookback:-lookback]) - min(num(x) for x in lows[-2*lookback:-lookback])
         if previous_range <= 0 or recent_high - recent_low > previous_range:
             return None
+    # Absolute cap remains small; ATR adapts the near-level distance to
+    # the symbol without calling any external endpoint.
+    atr=lq.finite(volume.get("atr"))
+    distance_limit=PREMOVE_LEVEL_DISTANCE_PCT
+    if volume.get("quality_inputs") and atr is not None and atr>0:
+        distance_limit=max(distance_limit,min(.8,atr/price*100))
     if direction == "BULLISH":
         distance_pct = (recent_high - price) / price * 100
-        if price >= recent_high or distance_pct > PREMOVE_LEVEL_DISTANCE_PCT:
+        if price >= recent_high or distance_pct > distance_limit:
             return None
     else:
         distance_pct = (price - recent_low) / price * 100
-        if price <= recent_low or distance_pct > PREMOVE_LEVEL_DISTANCE_PCT:
+        if price <= recent_low or distance_pct > distance_limit:
             return None
 
     return {
