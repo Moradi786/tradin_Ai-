@@ -51,6 +51,7 @@ from fastapi import FastAPI
 from openai import AsyncOpenAI
 
 from signal_quality import market_direction_confirmed
+import legacy_quality as lq
 
 # ============================================================
 # LOGGING
@@ -610,19 +611,11 @@ async def bybit_open_interest(symbol: str) -> Optional[dict]:
     if len(rows) < 2:
         return None
 
-    # Bybit جدیدترین را اول می‌دهد.
-    first = num(rows[-1].get("openInterest"))
-    last = num(rows[0].get("openInterest"))
-    if first <= 0:
+    history = lq.oi_history(rows,"openInterest","timestamp",900)
+    if history is None:
         return None
-
-    return {
-        "current": last,
-        "recent_oi": [num(row.get("openInterest")) for row in reversed(rows[:3])],
-        "change_pct": (last - first) / first * 100,
-        "candles": len(rows),
-        "period": "15m",
-    }
+    history.update(period="15m",source="bybit")
+    return history
 
 
 # ============================================================
@@ -752,6 +745,9 @@ async def okx_open_interest(symbol: str) -> Optional[dict]:
 
     return {
         "current": current,
+        "quality_ok": bool(prev and 60 <= now - prev["timestamp"] <= 1800 and prev["value"] > 0),
+        "quality_ts": now,
+        "source": "okx",
         "change_pct": change_pct,
         "candles": 2,
         "period": "5m",
@@ -944,6 +940,9 @@ async def bitget_open_interest(symbol: str) -> Optional[dict]:
 
     return {
         "current": current,
+        "quality_ok": bool(prev and 60 <= now - prev["timestamp"] <= 1800 and prev["value"] > 0),
+        "quality_ts": now,
+        "source": "bitget",
         "change_pct": change_pct,
         "candles": 2,
         "period": "5m",
@@ -1165,7 +1164,11 @@ async def coinalyze_oi(symbol: str) -> Optional[dict]:
         first,last=num(history[0].get("c")),num(history[-1].get("c"))
         if min(first,last)<=0: return None
         log.info("Coinalyze OI verified response: %s",symbol)
-        return {"current":last,"change_pct":(last-first)/first*100,"candles":len(history),"period":OI_PERIOD,"source":"coinalyze"}
+        points=[{"close_time":num(x.get("t"))+seconds,"value":x.get("c")} for x in history]
+        verified=lq.oi_history(points,"value","close_time",seconds,now)
+        if verified is None: return None
+        verified.update(period=OI_PERIOD,source="coinalyze")
+        return verified
 
 _coinalyze_extra_cache={}
 async def coinalyze_derivatives(symbol: str) -> dict:
@@ -1480,64 +1483,13 @@ def atr_from_rows(rows: list, period: int = 14) -> Optional[float]:
 
 
 async def volume_analysis(symbol: str) -> Optional[dict]:
-    data = await klines(symbol, "15m", max(VOLUME_LOOKBACK + 5, 30))
-    if len(data) < (VOLUME_LOOKBACK + 2):
+    # PRE-MOVE and WEAKENING require at least 30 closed candles, not 29.
+    data = await klines(symbol, "15m", max(VOLUME_LOOKBACK + 5, 31))
+    snapshot = lq.volume_features(data,VOLUME_LOOKBACK,atr_from_rows,"UNKNOWN")
+    if snapshot is None:
         return None
-
-    # آخرین کندل کامل
-    candle = data[-2]
-    previous = data[-(VOLUME_LOOKBACK + 2):-2]
-
-    current_volume = num(candle[5])
-    current_quote_volume = num(candle[7])
-
-    avg_volume = sum(num(x[5]) for x in previous) / len(previous)
-    volume_ratio = current_volume / avg_volume if avg_volume else 0
-
-    open_price = num(candle[1])
-    close_price = num(candle[4])
-    price_move = (
-        (close_price - open_price) / open_price * 100 if open_price else 0
-    )
-
-    taker_buy = num(candle[10])
-    taker_sell = current_quote_volume - taker_buy
-    buy_ratio = (
-        taker_buy / current_quote_volume if current_quote_volume else 0.5
-    )
-
-    # روند (EMA200 تایم ۱H — کش‌شده) و ATR از همین کندل‌ها.
-    trend = await trend_direction(symbol)
-    atr = atr_from_rows(data[:-1])
-
-    audit_candle_ts = None
-    try:
-        start_ms, end_ms = int(candle[0]), int(candle[6])
-        if end_ms == start_ms + 899999 and int(candle[8]) > 0 and 0 <= taker_buy <= current_quote_volume and current_quote_volume > 0:
-            audit_candle_ts = (end_ms + 1) // 1000
-    except (ValueError, TypeError, IndexError):
-        pass
-    return {
-        "audit_candle_ts": audit_candle_ts,
-        "price": close_price,
-        "recent_volume": [num(x[5]) for x in data[-7:-1]],
-        "recent_taker_bias": [(2 * num(x[10]) / num(x[7]) - 1) if num(x[7]) > 0 else 0 for x in data[-4:-1]],
-        # کندل‌های بسته‌شده برای WEAKENING تا دوباره klines نگیرد.
-        "closes": [num(x[4]) for x in data[:-1]],
-        # Candle extremes from the same closed 15m data; no extra exchange request.
-        "highs": [num(x[2]) for x in data[:-2]],
-        "lows": [num(x[3]) for x in data[:-2]],
-        "volume": current_volume,
-        "quote_volume": current_quote_volume,
-        "average_volume": avg_volume,
-        "volume_ratio": volume_ratio,
-        "price_move": price_move,
-        "taker_buy": taker_buy,
-        "taker_sell": taker_sell,
-        "buy_ratio": buy_ratio,
-        "trend": trend,
-        "atr": atr,
-    }
+    snapshot["trend"] = await trend_direction(symbol)
+    return snapshot
 
 
 # ============================================================
@@ -1747,11 +1699,11 @@ async def binance_open_interest(symbol: str) -> Optional[dict]:
         for source in (bybit_open_interest, okx_open_interest,
                        bitget_open_interest, coinalyze_oi):
             data = await source(symbol)
-            if data:
+            if data and data.get('quality_ok') is not False:
                 break
-        if data:
+        if data and data.get('quality_ok') is not False:
             oi_cache[symbol] = {"timestamp": now, "data": data}
-        return data
+        return data if data and data.get('quality_ok') is not False else None
 
     rows = await http_get(
         f"{BINANCE}/futures/data/openInterestHist",
@@ -1761,24 +1713,21 @@ async def binance_open_interest(symbol: str) -> Optional[dict]:
     if not isinstance(rows, list) or len(rows) < 2:
         for source in (bybit_open_interest, okx_open_interest, bitget_open_interest, coinalyze_oi):
             data=await source(symbol)
-            if data:
+            if data and data.get('quality_ok') is not False:
                 oi_cache[symbol]={"timestamp":now,"data":data}
                 return data
         return None
 
-    first = num(rows[0].get("sumOpenInterest"))
-    last = num(rows[-1].get("sumOpenInterest"))
-
-    if first <= 0:
+    period_seconds={"5m":300,"15m":900,"30m":1800,"1h":3600,"2h":7200,"4h":14400,"6h":21600,"12h":43200,"1d":86400}.get(OI_PERIOD)
+    data = lq.oi_history(rows,"sumOpenInterest","timestamp",period_seconds,now) if period_seconds else None
+    if data is None:
+        for source in (bybit_open_interest, okx_open_interest, bitget_open_interest, coinalyze_oi):
+            data=await source(symbol)
+            if data and data.get('quality_ok') is not False:
+                oi_cache[symbol]={"timestamp":now,"data":data}
+                return data
         return None
-
-    data = {
-        "current": last,
-        "recent_oi": [num(row.get("sumOpenInterest")) for row in rows[-3:]],
-        "change_pct": (last - first) / first * 100,
-        "candles": len(rows),
-        "period": OI_PERIOD,
-    }
+    data.update(period=OI_PERIOD,source="binance")
 
     oi_cache[symbol] = {"timestamp": now, "data": data}
     return data
@@ -2339,18 +2288,21 @@ def early_watch(volume: Optional[dict], lwc: Optional[dict],
         return False
     if REQUIRE_TREND and volume.get("trend") not in ("UP", "DOWN"):
         return False
-    if not oi or num(oi.get("change_pct")) < 0.5:
+    change = lq.oi_change(oi,volume)
+    if change is None or change < 0.5:
         return False
     history = oi.get("recent_oi") or []
     if len(history) != 3 or not (0 < history[0] <= history[1] < history[2]):
         return False
     if not flow:
         return False
-    total = num(flow.get("inflow")) + num(flow.get("outflow"))
-    if total <= 0:
+    ratio = lq.flow_ratio(flow)
+    if ratio is None:
         return False
-    ratio = num(flow.get("netflow")) / total
     if abs(ratio) < max(flow_threshold(flow, EARLY_FLOW_RATIO), 0.08):
+        return False
+    direction = "BULLISH" if ratio>0 else "BEARISH"
+    if not lq.pressure(volume,direction) or not lq.response(volume,direction):
         return False
     buy_ratio = num(volume.get("buy_ratio"), 0.5)
     if ratio > 0 and buy_ratio < 0.55:
@@ -2515,9 +2467,17 @@ def detect_signal(rsi_data, volume, flow, btc, market,
     # پیش‌فرض غیرفعال‌اند تا سیگنال بیش از حد سخت‌گیرانه نشود.
 
     oi_ok_long = oi_ok_short = True
-    if REQUIRE_OI_RISING and oi:
-        oi_ok_long = oi["change_pct"] > 0
-        oi_ok_short = oi["change_pct"] > 0
+    if REQUIRE_OI_RISING or volume.get("quality_inputs"):
+        change = lq.oi_change(oi,volume)
+        oi_ok_long = oi_ok_short = change is not None and change > 0
+
+    # This applies to live validated features and to the offline replay, identically.
+    long_confirmation = not volume.get("quality_inputs") or (
+        flow_dir == "BULLISH" and lq.flow_ratio(flow) is not None and
+        lq.pressure(volume,"LONG") and lq.response(volume,"LONG"))
+    short_confirmation = not volume.get("quality_inputs") or (
+        flow_dir == "BEARISH" and lq.flow_ratio(flow) is not None and
+        lq.pressure(volume,"SHORT") and lq.response(volume,"SHORT"))
 
     fg_ok_long = fg_ok_short = True
     if fg:
@@ -2535,6 +2495,7 @@ def detect_signal(rsi_data, volume, flow, btc, market,
         market_long_ok,
         trend_ok_long,
         oi_ok_long,
+        long_confirmation,
         fg_ok_long,
     ]):
         candidate = "LONG"
@@ -2559,6 +2520,7 @@ def detect_signal(rsi_data, volume, flow, btc, market,
         market_short_ok,
         trend_ok_short,
         oi_ok_short,
+        short_confirmation,
         fg_ok_short,
     ]):
         candidate = "SHORT"

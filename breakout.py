@@ -1,5 +1,6 @@
 """Early directional signals near support/resistance, before breakout confirmation."""
 import os
+import legacy_quality as lq
 
 LEVEL_LOOKBACK = max(8, int(os.getenv("LEVEL_LOOKBACK", "20")))
 LEVEL_NEAR_PCT = max(0.1, float(os.getenv("LEVEL_NEAR_PCT", "0.8")))
@@ -24,11 +25,13 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
 
     if rows is None:
         rows = await klines(symbol, "4h", LEVEL_LOOKBACK + 5)
-    if not rows or len(rows) < LEVEL_LOOKBACK + 2:
-        return None
-
-    last_closed = rows[-2]
-    prior = rows[-(LEVEL_LOOKBACK + 2):-2]
+    if (volume or {}).get("quality_inputs"):
+        closed=lq.closed_rows(rows,14400,volume["candle_ts"],minimum=LEVEL_LOOKBACK+1,limit=LEVEL_LOOKBACK+1)
+        if not closed: return None
+        last_closed,prior=closed[-1],closed[:-1]
+    else:
+        if not rows or len(rows)<LEVEL_LOOKBACK+2: return None
+        last_closed,prior=rows[-2],rows[-(LEVEL_LOOKBACK+2):-2]
     if len(prior) < LEVEL_LOOKBACK:
         return None
 
@@ -38,23 +41,27 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
     price = _num((volume or {}).get("price")) or close
     vol_ratio = _num((volume or {}).get("volume_ratio"))
     buy_ratio = _num((volume or {}).get("buy_ratio"), 0.5)
-    if not support or not resistance or not price or not close:
+    if not all(lq.finite(x) is not None and x>0 for x in (support,resistance,price,close)) or support>=resistance:
         return None
 
     support_distance = abs(price - support) / support * 100
     resistance_distance = abs(resistance - price) / resistance * 100
 
     flow_side = flow_direction(flow)
+    if (volume or {}).get("quality_inputs") and lq.flow_ratio(flow) is None:
+        flow_side="UNKNOWN"
+    bull=lq.pressure(volume,"LONG") and lq.response(volume,"LONG")
+    bear=lq.pressure(volume,"SHORT") and lq.response(volume,"SHORT")
     # Send directional signals BEFORE a breakout. Require volume expansion and
     # a directional buying/selling bias; the signal does not wait for candle close
     # beyond support/resistance.
     if vol_ratio >= LEVEL_WATCH_VOLUME_RATIO:
-        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.55 and flow_side == "BULLISH":
+        if support_distance <= LEVEL_NEAR_PCT and price >= support and buy_ratio >= 0.55 and flow_side == "BULLISH" and bull:
             return {"kind": "EARLY", "direction": "LONG", "level_type": "SUPPORT",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": support_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
-        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.45 and flow_side == "BEARISH":
+        if resistance_distance <= LEVEL_NEAR_PCT and price <= resistance and buy_ratio <= 0.45 and flow_side == "BEARISH" and bear:
             return {"kind": "EARLY", "direction": "SHORT", "level_type": "RESISTANCE",
                     "support": support, "resistance": resistance, "price": price,
                     "distance_pct": resistance_distance, "volume_ratio": vol_ratio,
@@ -63,11 +70,19 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
     # Optional later confirmation remains available if price moves beyond a level.
     atr = atr_from_rows(prior)
     buffer = max(BREAKOUT_BUFFER_PCT / 100.0, 0.1 * (atr or 0) / close)
-    if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.55 and price > resistance:
+    strong_up=strong_down=True
+    if (volume or {}).get("quality_inputs"):
+        high,low=_num(last_closed[2]),_num(last_closed[3])
+        location=(close-low)/(high-low) if high>low else .5
+        strong_up=bool(atr and location>=.60 and flow_side=="BULLISH" and bull and
+                       price>resistance*(1+buffer) and price-resistance<=1.5*atr)
+        strong_down=bool(atr and location<=.40 and flow_side=="BEARISH" and bear and
+                         price<support*(1-buffer) and support-price<=1.5*atr)
+    if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.55 and price > resistance and strong_up:
         return {"kind": "BREAKOUT", "direction": "LONG", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
-    if close < support * (1 - buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio <= 0.45 and price < support:
+    if close < support * (1 - buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio <= 0.45 and price < support and strong_down:
         return {"kind": "BREAKOUT", "direction": "SHORT", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}

@@ -13,9 +13,9 @@ import tracker
 from legacy_reference import breakout as old_level, core_rules as old_core
 from legacy_reference import premove as old_pre, weakening as old_weak
 
-RUN = "legacy-ab-2026-12-18"
+RUN = "legacy-ab-quality-v2"
 OLD = "0df406fdf9a9"
-NEW = "4036c2e9c012"
+NEW = "quality-v2"
 KINDS = ("EARLY","PRE","ROT","DUMP","WEAK","LEVEL_EARLY","LEVEL_WATCH","BREAKOUT","LONG","SHORT")
 HORIZONS = {"1h":3600,"4h":14400,"24h":86400}
 DURATION = 7 * 86400

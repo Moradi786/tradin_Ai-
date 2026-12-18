@@ -29,6 +29,7 @@ import os
 from typing import Optional
 
 import core
+import legacy_quality as lq
 from core import log, num, rsi
 
 # ============================================================
@@ -149,17 +150,12 @@ def detect_premove(symbol: str, volume: Optional[dict],
     )
 
     # ۲) OI صعودی = افزایش پوزیشن‌های باز؛ به‌تنهایی جهت پول را ثابت نمی‌کند
-    checks["oi"] = bool(oi and oi.get("change_pct") is not None
-                        and oi["change_pct"] >= max(PREMOVE_OI_MIN, 0.5))
+    change=lq.oi_change(oi,volume)
+    checks["oi"] = change is not None and change >= max(PREMOVE_OI_MIN, 0.5)
 
     # ۳) جریان پول یک‌طرفه
-    flow_ratio_ok = False
-    if flow:
-        total = num(flow.get("inflow")) + num(flow.get("outflow"))
-        if total > 0:
-            flow_ratio_ok = (
-                abs(num(flow.get("netflow"))) / total >= PREMOVE_FLOW_RATIO
-            )
+    ratio=lq.flow_ratio(flow)
+    flow_ratio_ok=ratio is not None and abs(ratio)>=PREMOVE_FLOW_RATIO
     checks["flow"] = flow_ratio_ok
 
     # ۴) RSI در حال حرکت در جهت سیگنال (صعودی یا نزولی)
@@ -180,7 +176,7 @@ def detect_premove(symbol: str, volume: Optional[dict],
     netflow = num(flow.get("netflow")) if flow else 0.0
     buy_ratio = volume.get("buy_ratio", 0.5)
 
-    if not rsi_data or not checks["oi"] or not checks["flow"]:
+    if not rsi_data or not all(checks.values()):
         return None
     if netflow > 0 and buy_ratio >= 0.55 and rsi_data["current"] > rsi_data["previous"]:
         direction = "BULLISH"
@@ -188,6 +184,9 @@ def detect_premove(symbol: str, volume: Optional[dict],
         direction = "BEARISH"
     else:
         # پول، نسبت خرید و مومنتوم باید هم‌جهت باشند.
+        return None
+
+    if not lq.pressure(volume,direction) or not lq.response(volume,direction):
         return None
 
     # --- فیلتر روند EMA200: حالت محافظه‌کار فقط هم‌جهت روند ---
@@ -202,7 +201,7 @@ def detect_premove(symbol: str, volume: Optional[dict],
     highs = volume.get("highs") or []
     lows = volume.get("lows") or []
     lookback = max(3, PREMOVE_LEVEL_LOOKBACK)
-    if len(highs) < lookback or len(lows) < lookback:
+    if len(highs) < 2*lookback or len(lows) < 2*lookback:
         return None
     recent_high = max(num(x) for x in highs[-lookback:])
     recent_low = min(num(x) for x in lows[-lookback:])
@@ -246,11 +245,39 @@ def _cached_btc_returns():
     return [num(row[4]) for row in rows[-5:]]
 
 
+def _aligned_btc(volume):
+    if volume.get("quality_inputs"):
+        ref=volume.get("btc_reference") or {}
+        if ref.get("ts") != volume.get("candle_ts"):
+            return None
+        return ref.get("closes")
+    # Compatibility for older callers without validated candle metadata.
+    return _cached_btc_returns()
+
+
 def _relative_intraday(volume, btc_closes):
     alt = (volume.get("closes") or [])[-5:]
-    if len(alt) != 5 or not btc_closes or min(alt + btc_closes) <= 0:
+    if len(alt) != 5 or not btc_closes or len(btc_closes)!=5:
         return False
-    return all(alt[-1] / alt[-1-n] > btc_closes[-1] / btc_closes[-1-n] for n in (1, 4))
+    values=[lq.finite(x) for x in alt+btc_closes]
+    if any(v is None or v<=0 for v in values):
+        return False
+    # Ignore tiny relative fluctuations (0.10% over 15m; 0.25% over 1h).
+    return all((alt[-1]/alt[-1-n])/(btc_closes[-1]/btc_closes[-1-n])-1 >= threshold
+               for n,threshold in ((1,.001),(4,.0025)))
+
+
+def _ticker_returns(symbol):
+    if symbol=="BTCUSDT":
+        return None
+    tickers = core.tickers_cache.get("data") or {}
+    alt,btc=tickers.get(symbol),tickers.get("BTCUSDT")
+    if not alt or not btc:
+        return None
+    ac,bc=lq.finite(alt.get("priceChangePercent")),lq.finite(btc.get("priceChangePercent"))
+    if ac is None or bc is None or min(ac,bc)<=-100:
+        return None
+    return ac,bc
 
 
 def detect_rotation(symbol: str, volume: Optional[dict],
@@ -273,7 +300,7 @@ def detect_rotation(symbol: str, volume: Optional[dict],
     # فرصت زودهنگام فقط با روند صعودی تأییدشده.
     if core.REQUIRE_TREND and volume.get("trend") != "UP":
         return None
-    if num(volume.get("buy_ratio"), 0.5) < 0.55:
+    if not lq.pressure(volume,"BULLISH") or not lq.response(volume,"BULLISH"):
         return None
 
     # ۵) حجم رشد کرده ولی قیمت هنوز حرکت نکرده
@@ -290,12 +317,9 @@ def detect_rotation(symbol: str, volume: Optional[dict],
         return None
 
     # ۲) عملکرد واقعی جفت ALT/BTC از کش تیکرها (بدون درخواست اضافه).
-    tickers = core.tickers_cache.get("data") or {}
-    alt, btc = tickers.get(symbol), tickers.get("BTCUSDT")
-    if not alt or not btc:
-        return None
-    alt_change = num(alt.get("priceChangePercent"))
-    btc_change = num(btc.get("priceChangePercent"))
+    returns=_ticker_returns(symbol)
+    if returns is None: return None
+    alt_change,btc_change=returns
     btc_factor = 1.0 + btc_change / 100.0
     if btc_factor <= 0:
         return None
@@ -306,18 +330,23 @@ def detect_rotation(symbol: str, volume: Optional[dict],
     if alt_change > ROTATION_ALT_MAX_24H:
         return None
 
-    if not _relative_intraday(volume, _cached_btc_returns()):
+    btc_closes=_aligned_btc(volume)
+    if not _relative_intraday(volume,btc_closes):
+        return None
+    # Separate normal rotation from the BTC-dump regime.
+    if btc_closes[-1]/btc_closes[0]-1<=-.003:
         return None
 
     # ۳) OI صعودی
-    if not (oi and oi["change_pct"] >= PREMOVE_OI_MIN):
+    change=lq.oi_change(oi,volume)
+    if change is None or change<PREMOVE_OI_MIN:
         return None
 
     # ۴) جریان پول مثبت
     if not flow:
         return None
-    total = num(flow.get("inflow")) + num(flow.get("outflow"))
-    if total <= 0 or num(flow.get("netflow")) / total < PREMOVE_FLOW_RATIO:
+    ratio=lq.flow_ratio(flow)
+    if ratio is None or ratio<PREMOVE_FLOW_RATIO:
         return None
 
     return {
@@ -355,7 +384,7 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
     if core.REQUIRE_TREND and volume.get("trend") != "UP":
         return None
     # قدرت جفت ALT/BTC باید با فشار خرید خود آلت هم سازگار باشد.
-    if num(volume.get("buy_ratio"), 0.5) < 0.55:
+    if not lq.pressure(volume,"BULLISH") or not lq.response(volume,"BULLISH"):
         return None
 
     # ۱) BTC.D نزولی باشد و USDT.D نشانهٔ واضح صعود نداشته باشد.
@@ -365,14 +394,11 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
         return None
 
     # ۲ و ۳) از کش tickers — BTC نزولی و پیر ALT/BTC صعودی
-    tickers = core.tickers_cache.get("data") or {}
-    alt, btc = tickers.get(symbol), tickers.get("BTCUSDT")
-    if not alt or not btc:
-        return None
-    btc_change = num(btc.get("priceChangePercent"))
+    returns=_ticker_returns(symbol)
+    if returns is None: return None
+    alt_change,btc_change=returns
     if btc_change > BTCDUMP_BTC_MAX:
         return None
-    alt_change = num(alt.get("priceChangePercent"))
     # محاسبهٔ بازده واقعی جفت ALT/BTC، نه صرفاً تفریق دو درصد.
     btc_factor = 1.0 + btc_change / 100.0
     if btc_factor <= 0:
@@ -387,7 +413,7 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
     if abs(num(volume.get("price_move"))) > PREMOVE_MAX_PRICE_MOVE:
         return None
 
-    btc_closes = _cached_btc_returns()
+    btc_closes = _aligned_btc(volume)
     if not _relative_intraday(volume, btc_closes) or btc_closes[-1] / btc_closes[0] - 1 > -0.003:
         return None
 
@@ -396,12 +422,13 @@ def detect_btc_dump(symbol: str, volume: Optional[dict],
         return None
 
     # جریان پول و OI هر دو باید موجود باشند؛ دادهٔ ناقص تأیید نیست.
-    if not oi or oi.get("change_pct") is None or oi["change_pct"] < max(PREMOVE_OI_MIN, 0.5):
+    change=lq.oi_change(oi,volume)
+    if change is None or change<max(PREMOVE_OI_MIN,0.5):
         return None
     if not flow:
         return None
-    total = num(flow.get("inflow")) + num(flow.get("outflow"))
-    if total <= 0 or num(flow.get("netflow")) / total < max(PREMOVE_FLOW_RATIO, 0.05):
+    ratio=lq.flow_ratio(flow)
+    if ratio is None or ratio<max(PREMOVE_FLOW_RATIO,0.05):
         return None
 
     return {

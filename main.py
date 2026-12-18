@@ -31,6 +31,7 @@ import tracker
 import weakening
 import breakout
 import alert_ab
+import legacy_quality as lq
 from liquidity import liquidity_report
 from core import *  # noqa: F401,F403  (پیکربندی، دیتا، منطق سیگنال)
 
@@ -483,7 +484,7 @@ scan_semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
 async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                       market: dict, fg: Optional[dict],
                       quote_volume_24h: float = 0.0,
-                      btc_price: float = 0.0) -> None:
+                      btc_price: float = 0.0, btc_reference=None) -> None:
     """تحلیل یک نماد: early watch، سیگنال نهایی و weakening."""
     async with scan_semaphore:
         try:
@@ -496,6 +497,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if not volume:
                 return
             # مقدار quoteVolume همان تیکر 24h را به BTC تبدیل کن تا در همه پیام‌ها نمایش داده شود.
+            volume["btc_reference"] = btc_reference
             volume["volume_24h_btc"] = (quote_volume_24h / btc_price) if btc_price > 0 else 0.0
 
             # ورود/خروج پول و تغییر OI همین نماد (همزمان)
@@ -504,6 +506,9 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 binance_open_interest(symbol),
                 btc_pair(symbol),
             )
+
+            if lq.flow_ratio(flow_coin) is None:
+                flow_coin=None
 
             # ==========================
             # SUPPORT / RESISTANCE EARLY WARNING + BREAKOUT
@@ -514,7 +519,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
-            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []))
+            weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []), volume=volume)
             comparison_frame = None
             try:
                 comparison_frame = await alert_ab.begin(symbol, volume, lwc_coin, flow_coin, oi, market, level_rows, pre, rot, dump, weak, level_signal)
@@ -530,7 +535,17 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if len(sides) > 1:
                 log.info("Conflicting signals suppressed: %s", symbol)
                 return
-            if level_signal:
+            # A neutral watch never outranks a rule-qualified final direction.
+            final_inputs = None
+            if (level_signal and level_signal.get("kind") == "WATCH" and not sides
+                    and volume["volume_ratio"] >= VOLUME_MULTIPLIER):
+                final_rsi = await all_rsi(symbol)
+                final_strict = await strict_market_analysis(symbol) if STRICT_SIGNAL_MODE else None
+                final_inputs = (final_rsi, final_strict)
+                if detect_signal(final_rsi, volume, flow_coin, btc, market, oi, fg,
+                                 strict_analysis=final_strict):
+                    level_signal = None
+            if level_signal and not (level_signal.get("kind")=="WATCH" and sides):
                 level_signal["volume_24h_btc"] = volume.get("volume_24h_btc", 0.0)
                 kind = level_signal["kind"]
                 direction = level_signal.get("direction", "")
@@ -657,9 +672,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if volume["volume_ratio"] < VOLUME_MULTIPLIER:
                 return
 
-            rsi_data = await all_rsi(symbol)
-
-            strict_analysis = await strict_market_analysis(symbol) if STRICT_SIGNAL_MODE else None
+            if final_inputs is None:
+                rsi_data = await all_rsi(symbol)
+                strict_analysis = await strict_market_analysis(symbol) if STRICT_SIGNAL_MODE else None
+            else:
+                rsi_data, strict_analysis = final_inputs
             alert_ab.final(comparison_frame, rsi_data, volume, flow_coin, btc, market, oi, fg, strict_analysis)
             direction = detect_signal(
                 rsi_data, volume, flow_coin, btc, market, oi, fg,
@@ -817,8 +834,13 @@ async def scan() -> None:
     # ------------------------------
     # COIN SCAN (همزمان با محدودیت)
     # ------------------------------
+    btc_reference = None
+    if candidates and (premove.ROTATION_ENABLED or premove.BTCDUMP_ENABLED):
+        # One shared, time-aligned reference, not one BTC request per symbol.
+        btc_rows=await klines("BTCUSDT","15m",6)
+        btc_reference=lq.btc_reference(btc_rows)
     await asyncio.gather(
-        *(scan_symbol(symbol, lwc_coin, market, fg, quote_volume, btc_price)
+        *(scan_symbol(symbol, lwc_coin, market, fg, quote_volume, btc_price, btc_reference)
           for symbol, quote_volume, lwc_coin in candidates)
     )
 

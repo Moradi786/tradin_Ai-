@@ -15,6 +15,7 @@ import os
 from typing import Optional
 
 import core
+import legacy_quality as lq
 from core import klines, log, num, rsi
 
 # ============================================================
@@ -50,7 +51,7 @@ WEAKENING_RSI_LOOKBACK = int(os.getenv("WEAKENING_RSI_LOOKBACK", "3"))
 
 async def detect_weakening(symbol: str, flow: Optional[dict],
                            oi: Optional[dict],
-                           closes: Optional[list] = None, volumes: Optional[list] = None) -> Optional[dict]:
+                           closes: Optional[list] = None, volumes: Optional[list] = None, *, volume=None) -> Optional[dict]:
     """
     اگر حرکت در حال مردن باشد دیکشنری برمی‌گرداند:
       {
@@ -79,7 +80,8 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
     if len(closes) < 30:
         return None
     if volumes is not None:
-        if len(volumes) < 6 or min(volumes[-6:]) <= 0 or sum(volumes[-3:]) >= sum(volumes[-6:-3]):
+        recent=[lq.finite(v) for v in volumes[-6:]]
+        if len(recent)<6 or any(v is None or v<=0 for v in recent) or sum(recent[-3:])>0.90*sum(recent[:3]):
             return None
 
     current = rsi(closes)
@@ -105,11 +107,12 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
     bullish_divergence = recent[-1] < prior_price and current > previous
 
     # دادهٔ OI و FLOW هر دو باید موجود و تأییدکننده باشند.
-    if not oi or oi.get("change_pct") is None or not flow:
+    change=lq.oi_change(oi,volume)
+    if change is None or lq.flow_ratio(flow) is None:
         return None
-    oi_falling = num(oi.get("change_pct")) < 0
+    oi_falling = change < 0
     flow_dir = core.flow_direction(flow)
-    trend = await core.trend_direction(symbol)
+    trend = volume.get("trend","UNKNOWN") if volume is not None else await core.trend_direction(symbol)
     if core.REQUIRE_TREND and trend == "UNKNOWN":
         return None
 
@@ -118,7 +121,8 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous >= WEAKENING_RSI_HIGH
         and current <= previous - WEAKENING_RSI_DROP
         and oi_falling
-        and (flow_dir == "BEARISH" or (flow_dir == "NEUTRAL" and (price_confirmation_down or bearish_divergence)))
+        and flow_dir in ("BEARISH","NEUTRAL")
+        and (price_confirmation_down or bearish_divergence)
         and (not core.REQUIRE_TREND or trend == "UP")
     ):
         return {
@@ -132,7 +136,8 @@ async def detect_weakening(symbol: str, flow: Optional[dict],
         previous <= WEAKENING_RSI_LOW
         and current >= previous + WEAKENING_RSI_DROP
         and oi_falling
-        and (flow_dir == "BULLISH" or (flow_dir == "NEUTRAL" and (price_confirmation_up or bullish_divergence)))
+        and flow_dir in ("BULLISH","NEUTRAL")
+        and (price_confirmation_up or bullish_divergence)
         and (not core.REQUIRE_TREND or trend == "DOWN")
     ):
         return {
