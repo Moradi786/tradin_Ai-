@@ -93,6 +93,13 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
             nearby.append((support_distance, "SUPPORT"))
         if price <= resistance and resistance_distance <= LEVEL_NEAR_PCT:
             nearby.append((resistance_distance, "RESISTANCE"))
+        if (volume or {}).get("quality_inputs"):
+            # Do not relabel a failed directional setup as a neutral alert;
+            # require actual contact/approach at the identified level instead.
+            nearby=[(d,side) for d,side in nearby
+                    if lq.level_interaction(volume,support if side=="SUPPORT" else resistance,side)
+                    and not (side=="SUPPORT" and buy_ratio>=.55 and flow_side=="BULLISH")
+                    and not (side=="RESISTANCE" and buy_ratio<=.45 and flow_side=="BEARISH")]
         if nearby:
             distance, level_type = min(nearby)
             return {"kind": "WATCH", "direction": "", "level_type": level_type,

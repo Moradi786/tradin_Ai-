@@ -160,3 +160,19 @@ def btc_reference(rows,as_of=None):
     if not data or any(taker_ratio(row) is None for row in data):
         return None
     return {"ts":int(data[-1][0])//1000+900,"closes":[float(row[4]) for row in data]}
+
+
+def level_interaction(volume,level,side):
+    """A neutral watch requires a recent approach or actual intrabar contact."""
+    if not volume.get("quality_inputs"):
+        return True
+    p,low,high,atr=map(finite,(volume.get("price"),volume.get("last_low"),volume.get("last_high"),volume.get("atr")))
+    closes=[finite(x) for x in volume.get("closes",[])[-5:]]
+    if any(x is None for x in (p,low,high,atr)) or min(p,low,high,atr,level)<=0 or len(closes)!=5 or any(x is None or x<=0 for x in closes):
+        return False
+    # Contact within 0.2% or a quarter ATR, whichever is smaller.
+    tolerance=min(.002*level,.25*atr)
+    contact=(low<=level+tolerance) if side=="SUPPORT" else (high>=level-tolerance)
+    # A preceding close was materially farther away; use only past closes.
+    approach=abs(closes[0]-level)-abs(p-level)>=min(.001*level,.25*atr)
+    return contact or approach
