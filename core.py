@@ -1518,6 +1518,7 @@ async def volume_analysis(symbol: str) -> Optional[dict]:
     except (ValueError, TypeError, IndexError):
         pass
     return {
+        "_chart_rows": data[-49:-1],
         "audit_candle_ts": audit_candle_ts,
         "price": close_price,
         "recent_volume": [num(x[5]) for x in data[-7:-1]],
