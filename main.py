@@ -444,7 +444,7 @@ def candle_chart(symbol, direction, rows, volume):
     d = ImageDraw.Draw(img)
     def label(x,t,value,color,size=22):
         d.text((x,t),value,font=ImageFont.load_default(size=size),fill=color)
-    label(30,22,symbol+"   /   "+direction,up if direction=="LONG" else down,34)
+    label(30,22,symbol+"   /   "+direction+" POSITION",up if direction=="LONG" else down,34)
     label(742,30,f"15m   |   {len(bars)} closed candles",muted)
     label(837,78,"USDT",muted,17)
     d.line((825,110,825,476),"#31445c")
@@ -453,7 +453,25 @@ def candle_chart(symbol, direction, rows, volume):
         tick = y(price)
         d.line((32,tick,832,tick),"#23354c")
         label(840,tick-12,f"{price:.8g}",muted,20)
-    step = 764/len(bars)
+    entry = float(volume["price"])
+    tp = float(volume.get("take_profit") or 0)
+    sl = float(volume.get("stop_loss") or 0)
+    position = (direction == "LONG" and 0 < sl < entry < tp or
+                direction == "SHORT" and 0 < tp < entry < sl)
+    if position:
+        overlay = ImageDraw.Draw(img, "RGBA")
+        for price, shade, ink, title in (
+            (tp, (18,195,148,85), up, "Reward"),
+            (sl, (238,67,98,85), down, "Risk"),
+        ):
+            top, bottom = sorted((y(entry),y(price)))
+            overlay.rectangle((593,top,809,bottom),fill=shade)
+            d.line((593,y(price),809,y(price)),ink,2)
+            if bottom-top >= 35:
+                label(625,(top+bottom)//2-11,f"{title}  {abs(price-entry)/entry:.2%}",ink,19)
+        d.line((593,y(entry),809,y(entry)),blue,3)
+        label(603,528,f"R:R   1 : {abs((tp-entry)/(sl-entry)):.3g}",blue,24)
+    step = (557 if position else 764)/len(bars)
     w = max(2,int(step*.33))
     peak = max(b[4] for b in bars) or 1
     for i,(o,h,l,c,v) in enumerate(bars):
@@ -464,13 +482,14 @@ def candle_chart(symbol, direction, rows, volume):
         d.rectangle((x-w,top,x+w,max(top+1,bottom)),color)
         d.rectangle((x-w,580-round(68*v/peak),x+w,580),color)
     label(32,593,"Volume",muted,19)
-    label(620,593,"Latest candle  >",muted,19)
+    if not position:
+        label(620,593,"Latest candle  >",muted,19)
     prev = 40
     for name,p,color in sorted(levels,key=lambda a:-a[1]):
         t = y(p)
         pos = max(t,prev+54)
         prev = pos
-        for x in range(32,808,16):
+        for x in range(32,590 if position else 808,16):
             d.line((x,t,x+8,t),color,2)
         d.line((808,t,825,t),color,3)
         d.rounded_rectangle((980,pos-26,1210,pos+26),radius=8,fill="#162438",outline=color)
