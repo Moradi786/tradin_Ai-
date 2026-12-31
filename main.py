@@ -498,11 +498,8 @@ def candle_chart(symbol, direction, rows, volume):
         for x in range(32,590 if position else 808,16):
             d.line((x,t,x+8,t),color,2)
         d.line((808,t,825,t),color,3)
-        d.line((825,t,838,center),color,2)
-        d.rounded_rectangle((837,center-16,993,center+16),radius=5,fill=color)
-        value = f"{p:.8g}"
-        font = ImageFont.load_default(size=21 if len(value)<=11 else 17)
-        d.text((915,center),value,font=font,anchor="mm",fill="#091522")
+        d.line((825,t,832,center),color,2)
+        label(840,center-12,f"{p:.8g}",color,20)
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
