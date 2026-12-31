@@ -189,7 +189,7 @@ async def ai_analysis(data) -> str:
 # ============================================================
 
 
-async def telegram(message: str) -> None:
+async def telegram(message: str):
     # Append live visible order-book depth to every signal that contains a #SYMBOL.
     # The module falls back Binance -> Bybit -> OKX and explicitly marks missing data.
     match = re.search(r"#(?:⁦)?([A-Z0-9]{3,24})(?:⁩)?", message)
@@ -202,7 +202,7 @@ async def telegram(message: str) -> None:
             signal_price = None
         try:
             report = await liquidity_report(symbol, signal_price)
-            message = message.rstrip() + "\n" + SEP + "\n" + report + "\n" + FOOTER
+            message = message.rstrip().removesuffix(FOOTER).rstrip() + "\n" + SEP + "\n" + report + "\n" + FOOTER
         except Exception as exc:
             log.warning("Liquidity report failed for %s: %s", symbol, type(exc).__name__)
             message = message.rstrip() + "\n" + SEP + "\n🧭 <b>نقدینگی:</b> بررسی ناموفق؛ داده در دسترس نیست."
@@ -231,6 +231,10 @@ async def telegram(message: str) -> None:
             result.get("description") if isinstance(result, dict)
             else "no response",
         )
+
+
+    elif isinstance(result.get("result"), dict):
+        return result["result"].get("message_id"), message
 
 
 # ============================================================
@@ -404,43 +408,69 @@ def lwc_text(lwc: Optional[dict]) -> str:
     )
 
 
+ML_WAIT = "🤖 پیش‌بینی ۴ساعته هنوز آماده نیست"
+_edits = set()
+
+
+def ml_text(values):
+    a,b,c,d = map(float, values)
+    return (f"🤖 پیش‌بینی ۴ساعته · میانگین <b>{(a+b+c+d)/4:.1%}</b>\n"
+            f"XGBoost {a:.1%} │ LightGBM {b:.1%}\n"
+            f"CatBoost {c:.1%} │ Logistic {d:.1%}")
+
+
+async def update_forecast(signal_id, message_id, text):
+    try:
+        for delay in (80, 90, 120):
+            await asyncio.sleep(delay)
+            rows = await tracker._execute(
+                "SELECT p0,p1,p2,p3 FROM ml_forecasts WHERE k=?",
+                [f"s:{signal_id}"])
+            if not rows:
+                continue
+            updated = text.replace(ML_WAIT, ml_text(rows[0]), 1)
+            if len(updated) > 4096:
+                return
+            result = await http_post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/editMessageText",
+                {"chat_id": TELEGRAM_CHAT_ID, "message_id": message_id,
+                 "text": updated, "parse_mode": "HTML", "disable_web_page_preview": True})
+            if result and result.get("ok"):
+                return
+    except Exception as exc:
+        log.warning("Forecast edit skipped: %s", type(exc).__name__)
+
+
 def signal_message(direction, symbol, rsi_data, volume, lwc, flow, btc,
                    market, ai, oi=None, fg=None) -> str:
+    from html import escape
     emoji = "🟢" if direction == "LONG" else "🔴"
-    quality = (volume or {}).get("strict_quality") or {}
-    score_line = (
-        f"🧪 کیفیت سیگنال ┆ <b>{quality.get('score', 0)}/100</b> · "
-        f"تأییدها {quality.get('passed', 0)}/{quality.get('total', 6)}"
-        if STRICT_SIGNAL_MODE else ""
-    )
-    stop = (volume or {}).get("stop_loss")
-    target = (volume or {}).get("take_profit")
-    risk_line = ""
+    entry = volume.get("price")
+    stop, target = volume.get("stop_loss"), volume.get("take_profit")
+    quality = volume.get("strict_quality") or {}
+    lines = [f"<b>{emoji} #{ltr(symbol)} · {direction}</b>"]
+    if entry:
+        lines.append(f"💵 ورود <code>{entry:.8g}</code>")
     if stop is not None and target is not None:
-        risk_line = (
-            f"\n🛡️ حد ضرر پیشنهادی ┆ <code>{stop:.8g}</code>"
-            f"\n🎯 هدف پیشنهادی ┆ <code>{target:.8g}</code> · R:R 1:2"
-        )
-
-    return f"""
-<b>{emoji} {direction} SIGNAL</b>
-{coin_line(symbol, volume)}
-{SEP}
-📊 RSI ┆ {ltr(f"15m {rsi_data['15m']:.1f} · 1H {rsi_data['1h']:.1f} · 4H {rsi_data['4h']:.1f}")}
-📈 VOL ┆ {ltr(f"{volume['volume_ratio']:.2f}x · {volume['price_move']:+.2f}%")} · خرید <b>{ltr(f"{volume['buy_ratio'] * 100:.1f}%")}</b>
-📦 OI ┆ {oi_text(oi)}
-💰 FLOW ┆ {flow_text(flow)}
-📉 {btc_text(btc)}
-🌍 DOM ┆ {market_text(market, direction)}
-📊 حجم ۲۴ ساعته ┆ <b>{ltr(f"{fmt_big(volume.get('volume_24h_btc', 0))} BTC")}</b>
-🌐 LWC ┆ {lwc_text(lwc)}
-😨 F&G ┆ {fg_text(fg)}
-{score_line}{risk_line}
-{SEP}
-🤖 {ai}
-{SEP}
-{FOOTER}
-"""
+        rr = f" · R:R 1:{abs((target-entry)/(entry-stop)):.2g}" if entry and entry != stop else ""
+        lines.append(f"🛑 <code>{stop:.8g}</code> │ 🎯 <code>{target:.8g}</code>{rr}")
+    rsi = " · ".join(f"{tf} {rsi_data[tf]:.1f}" for tf in ("15m","1h","4h"))
+    lines.extend([
+        f"📊 RSI │ {ltr(rsi)}",
+        f"📈 حجم {volume['volume_ratio']:.2f}x · خرید {volume['buy_ratio']:.1%} · تغییر {volume['price_move']:+.2f}%",
+        f"🕒 24h {fmt_big(volume.get('volume_24h_btc',0))} BTC │ F&G {fg_text(fg) if fg else '—'}",
+        f"📦 OI {oi_text(oi) if oi else '—'}",
+        f"💰 {flow_text(flow) if flow else 'جریان پول —'}",
+        f"₿ {btc_text(btc)}",
+        f"🌍 {market_text(market,direction)}",
+        f"🌐 LWC {lwc_text(lwc) if lwc else '—'}",
+    ])
+    if quality.get("score") is not None:
+        lines.append(f"🧪 کیفیت {quality['score']}/100 · تأیید {quality.get('passed','—')}/{quality.get('total',6)}")
+    lines.append(ML_WAIT if tracker.TRACKING_ENABLED else "🤖 ثبت نتایج غیرفعال است")
+    if ai and not ai.startswith("AI فعال نیست"):
+        lines.append(escape(ai[:500]))
+    return "\n".join(lines+[FOOTER])
 
 
 def early_message(symbol, volume, lwc, flow, oi=None, fg=None, btc=None) -> str:
@@ -715,16 +745,22 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if not can_send(key):
                 return
 
-            await telegram(
+            if isinstance(quality, dict) and not volume.get("strict_quality") and quality.get("score") is not None:
+                volume = dict(volume, strict_quality=quality)
+            sent = await telegram(
                 signal_message(
                     direction, symbol, rsi_data, volume, lwc_coin,
                     flow_coin, btc, market, ai, oi, fg,
                 )
             )
             log.info("SIGNAL: %s %s", direction, symbol)
-            await tracker.record_signal(
+            signal_id = await tracker.record_signal(
                 direction, symbol, direction, volume.get("price")
             )
+            if signal_id and sent and sent[0] and ML_WAIT in sent[1]:
+                task = asyncio.create_task(update_forecast(signal_id, *sent))
+                _edits.add(task)
+                task.add_done_callback(_edits.discard)
 
             await asyncio.sleep(0.25)
 
@@ -887,6 +923,8 @@ async def lifespan(app_instance: FastAPI):
         api_probe_task.cancel()
         v99_task.cancel()
         learning.cancel()
+        for edit in list(_edits):
+            edit.cancel()
         scanner_task.cancel()
         telemenu_task.cancel()
         await asyncio.gather(learning, scanner_task, telemenu_task, v99_task, api_probe_task, diagnostics_task,
