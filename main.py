@@ -499,9 +499,6 @@ def candle_chart(symbol, direction, rows, volume):
                 label(701,mid-15,title.upper(),ink,16,"mm")
                 label(701,mid+11,f"{abs(price-entry)/entry:.2%}",ink,25,"mm",True)
         d.line((593,y(entry),809,y(entry)),blue,3)
-        d.rounded_rectangle((608,516,808,614),14,fill="#15263e")
-        label(708,543,"RISK / REWARD",muted,17,"mm")
-        label(708,581,f"1 : {abs((tp-entry)/(sl-entry)):.3g}",blue,30,"mm",True)
     step = (557 if position else 764)/len(bars)
     w = max(2,int(step*.33))
     peak = max(b[4] for b in bars) or 1
