@@ -189,7 +189,7 @@ async def ai_analysis(data) -> str:
 # ============================================================
 
 
-async def telegram(message: str, *, reference_price=None):
+async def telegram(pair, message: str, *, reference_price=None):
     # Append live visible order-book depth to every signal that contains a #SYMBOL.
     # The module falls back Binance -> Bybit -> OKX and explicitly marks missing data.
     match = re.search(r"#(?:⁦)?([A-Z0-9]{3,24})(?:⁩)?", message)
@@ -206,6 +206,10 @@ async def telegram(message: str, *, reference_price=None):
         except Exception as exc:
             log.warning("Liquidity report failed for %s: %s", symbol, type(exc).__name__)
             message = message.rstrip() + "\n" + SEP + "\n🧭 <b>نقدینگی:</b> بررسی ناموفق؛ داده در دسترس نیست."
+
+    if re.fullmatch(r"[A-Z0-9]{2,30}USDT", pair):
+        url = f"https://www.tradingview.com/chart/?symbol=BINANCE%3A{pair}.P"
+        message = message.rstrip() + f'\n\n📈 <a href="{url}">TradingView · {pair}</a>'
 
     if not TELEGRAM_BOT_TOKEN:
         log.warning("TELEGRAM SKIPPED: TELEGRAM_BOT_TOKEN is empty.")
@@ -721,7 +725,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     cooldown = breakout.BREAKOUT_COOLDOWN
                     message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
                 if can_send_cooldown(key, cooldown):
-                    await telegram(message)
+                    await telegram(symbol, message)
                     log.info("%s: %s %s", kind, symbol, direction or level_signal.get("level_type", ""))
                     await tracker.record_signal(
                         "LEVEL_WATCH" if kind == "WATCH" else "LEVEL_EARLY" if kind == "EARLY" else "BREAKOUT",
@@ -734,7 +738,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if early_watch(volume, lwc_coin, flow_coin, oi):
                 key = f"EARLY:{symbol}"
                 if can_send_cooldown(key, EARLY_COOLDOWN):
-                    await telegram(
+                    await telegram(symbol,
                         early_message(
                             symbol, volume, lwc_coin or {},
                             flow_coin or {}, oi, fg, btc,
@@ -753,7 +757,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if pre:
                 key = f"PRE:{symbol}"
                 if can_send(key):
-                    await telegram(
+                    await telegram(symbol,
                         premove.premove_message(
                             pre, symbol, volume, flow_coin, oi,
                             flow_text, oi_text, btc_text(btc),
@@ -771,7 +775,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if rot:
                 key = f"ROT:{symbol}"
                 if can_send(key):
-                    await telegram(
+                    await telegram(symbol,
                         premove.rotation_message(
                             rot, symbol, volume, flow_coin, oi,
                             flow_text, oi_text, btc_text(btc),
@@ -790,7 +794,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if dump:
                 key = f"DUMP:{symbol}"
                 if can_send(key):
-                    await telegram(
+                    await telegram(symbol,
                         premove.btcdump_message(
                             dump, symbol, volume, flow_coin, oi,
                             flow_text, oi_text, btc_text(btc),
@@ -813,7 +817,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
             if weak:
                 key = f"WEAK:{weak['direction']}:{symbol}"
                 if can_send_cooldown(key, WEAK_COOLDOWN):
-                    await telegram(
+                    await telegram(symbol,
                         weakening.weakening_message(
                             weak, symbol, flow_coin, oi,
                             flow_text, oi_text, btc_text(btc),
@@ -891,7 +895,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
 
             if isinstance(quality, dict) and not volume.get("strict_quality") and quality.get("score") is not None:
                 volume = dict(volume, strict_quality=quality)
-            sent = await telegram(
+            sent = await telegram(symbol,
                 signal_message(
                     direction, symbol, rsi_data, volume, lwc_coin,
                     flow_coin, btc, market, ai, oi, fg,
@@ -1266,7 +1270,7 @@ async def v7_scan(symbol):
             await v7_tracker.record(symbol, d)
         if d["status"] == "READY" and os.getenv("V7_TELEGRAM", "0") == "1" and os.getenv("V7_EXPERIMENTAL_ALERTS", "0") == "1":
             if can_send_cooldown("V7:"+symbol+":"+d["direction"], 3600):
-                await telegram(f"V7 EXPERIMENTAL {symbol} {d['direction']} | Entry {d['entry']:.6g} | SL {d['stop']:.6g} | TP {d['target']:.6g} | RR {d['rr']:.2f}")
+                await telegram(symbol, f"V7 EXPERIMENTAL {symbol} {d['direction']} | Entry {d['entry']:.6g} | SL {d['stop']:.6g} | TP {d['target']:.6g} | RR {d['rr']:.2f}")
                 log.info("V7 experimental alert: %s %s", symbol, d["direction"])
 
 @app.get("/v7/stats")
