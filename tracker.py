@@ -185,14 +185,15 @@ async def init_db() -> None:
 
 
 async def record_signal(kind: str, symbol: str, direction: str,
-                        price: float) -> None:
+                        price: float) -> Optional[int]:
     if not (TRACKING_ENABLED and _init_done) or not price:
         return
-    await _execute(
+    rows = await _execute(
         "INSERT INTO signals (kind, symbol, direction, price, ts)"
-        " VALUES (?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?) RETURNING id",
         [kind, symbol, direction, float(price), time.time()],
     )
+    return int(rows[0][0]) if rows else None
 
 
 def _evaluate(kind: str, direction: str, move_pct: float) -> str:
@@ -465,3 +466,4 @@ async def maybe_daily_report(telegram_fn) -> None:
         " · ⏳ = هنوز ارزیابی نشده"
     )
     log.info("TRACKER: daily report sent")
+
