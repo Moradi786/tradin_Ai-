@@ -412,6 +412,84 @@ ML_WAIT = "🤖 پیش‌بینی ۴ساعته هنوز آماده نیست"
 _edits = set()
 
 
+_chart_gate = asyncio.Semaphore(1)
+
+
+def candle_chart(symbol, direction, rows, volume):
+    import io
+    import math
+    from PIL import Image, ImageDraw, ImageFont
+    bars = [tuple(map(float, r[1:6])) for r in rows[-48:]]
+    if len(bars) < 2 or bars[-1][3] != float(volume["price"]):
+        raise ValueError("Missing or stale chart")
+    for o,h,l,c,v in bars:
+        if not (0 < l <= min(o,c) <= max(o,c) <= h and v >= 0 and
+                all(map(math.isfinite, (o,h,l,c,v)))):
+            raise ValueError("Invalid candle")
+    up,down,blue,muted = "#39dfba","#ff7186","#8abaff","#a3b6ce"
+    levels = [(name,float(volume[key]),color) for name,key,color in
+              [("ENTRY","price",blue),("TP","take_profit",up),("SL","stop_loss",down)]
+              if volume.get(key) is not None]
+    prices = [p for _,p,_ in levels]
+    low = min(prices+[b[2] for b in bars])
+    high = max(prices+[b[1] for b in bars])
+    def y(p):
+        return round(460-336*(p-low)/max(high-low,high*1e-8))
+    img = Image.new("RGB",(1080,640),"#0d1626")
+    d = ImageDraw.Draw(img)
+    def label(x,t,value,color,size=22):
+        d.text((x,t),value,font=ImageFont.load_default(size=size),fill=color)
+    label(30,22,symbol+"   /   "+direction,up if direction=="LONG" else down,34)
+    label(742,30,f"15m   |   {len(bars)} closed candles",muted)
+    for i in range(5):
+        d.line((32,124+i*84,808,124+i*84),"#23354c")
+    step = 764/len(bars)
+    w = max(2,int(step*.33))
+    peak = max(b[4] for b in bars) or 1
+    for i,(o,h,l,c,v) in enumerate(bars):
+        x = round(36+(i+.5)*step)
+        color = up if c>=o else down
+        d.line((x,y(h),x,y(l)),color,2)
+        top,bottom = sorted((y(o),y(c)))
+        d.rectangle((x-w,top,x+w,max(top+1,bottom)),color)
+        d.rectangle((x-w,580-round(68*v/peak),x+w,580),color)
+    label(32,593,"Volume",muted,19)
+    label(620,593,"Latest candle  >",muted,19)
+    prev = 40
+    for name,p,color in sorted(levels,key=lambda a:-a[1]):
+        t = y(p)
+        pos = max(t,prev+54)
+        prev = pos
+        for x in range(32,808,16):
+            d.line((x,t,x+8,t),color,2)
+        d.line((808,t,830,pos),color,2)
+        label(840,pos-24,name,color,17)
+        label(840,pos-4,f"{p:.8g}",color,23)
+    buf = io.BytesIO()
+    img.save(buf,format="PNG")
+    return buf.getvalue()
+
+
+async def send_chart(message_id, symbol, direction, rows, volume):
+    try:
+        import aiohttp
+        import json
+        async with _chart_gate:
+            png = await asyncio.to_thread(candle_chart,symbol,direction,rows,volume)
+            form = aiohttp.FormData()
+            form.add_field("chat_id",str(TELEGRAM_CHAT_ID))
+            form.add_field("reply_parameters",json.dumps({"message_id":message_id}))
+            form.add_field("disable_notification","true")
+            form.add_field("photo",png,filename="signal.png",content_type="image/png")
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.post(url,data=form) as resp:
+                    if not (await resp.json()).get("ok"):
+                        log.warning("Chart rejected for %s: HTTP %s",symbol,resp.status)
+    except Exception as exc:
+        log.warning("Chart skipped for %s: %s",symbol,type(exc).__name__)
+
+
 def ml_text(values):
     a,b,c,d = map(float, values)
     return (f"<b>🤖 پیش‌بینی ۴ساعته</b>\nمیانگین <b>{(a+b+c+d)/4:.1%}</b>\n"
@@ -527,6 +605,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 except Exception as exc:
                     log.warning("V7 scan failed: %s", exc)
             volume = await volume_analysis(symbol)
+            chart_rows = volume.pop("_chart_rows", []) if volume else []
             if not volume:
                 return
             # مقدار quoteVolume همان تیکر 24h را به BTC تبدیل کن تا در همه پیام‌ها نمایش داده شود.
@@ -757,6 +836,10 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     flow_coin, btc, market, ai, oi, fg,
                 )
             )
+            if sent and sent[0] and chart_rows and os.getenv("SIGNAL_CHARTS","1") == "1":
+                chart = asyncio.create_task(send_chart(sent[0],symbol,direction,chart_rows,volume))
+                _edits.add(chart)
+                chart.add_done_callback(_edits.discard)
             log.info("SIGNAL: %s %s", direction, symbol)
             signal_id = await tracker.record_signal(
                 direction, symbol, direction, volume.get("price")
