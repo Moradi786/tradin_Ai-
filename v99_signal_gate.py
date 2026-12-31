@@ -23,4 +23,6 @@ async def publish(symbol,model,end,reference,stop,rows):
     message=render("binance",symbol,model,end,reference,stop,context)
     if not message: return False
     message=message.replace("SHORT | آزمایشی","SHORT | هشدار سیگنال | PAPER",1)
+    if symbol.isascii() and symbol.isalnum() and symbol.endswith("USDT"):
+        message += f"\n\n📈 TradingView · {symbol}\nhttps://www.tradingview.com/chart/?symbol=BINANCE%3A{symbol}.P"
     return await deliver("binance",symbol,model,end,message,certified=True)
