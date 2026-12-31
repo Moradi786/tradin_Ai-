@@ -189,7 +189,7 @@ async def ai_analysis(data) -> str:
 # ============================================================
 
 
-async def telegram(message: str):
+async def telegram(message: str, *, reference_price=None):
     # Append live visible order-book depth to every signal that contains a #SYMBOL.
     # The module falls back Binance -> Bybit -> OKX and explicitly marks missing data.
     match = re.search(r"#(?:⁦)?([A-Z0-9]{3,24})(?:⁩)?", message)
@@ -201,7 +201,7 @@ async def telegram(message: str):
         except (TypeError, ValueError):
             signal_price = None
         try:
-            report = await liquidity_report(symbol, signal_price)
+            report = await liquidity_report(symbol, reference_price if reference_price is not None else signal_price)
             message = message.rstrip().removesuffix(FOOTER).rstrip() + "\n" + SEP + "\n" + report + "\n" + FOOTER
         except Exception as exc:
             log.warning("Liquidity report failed for %s: %s", symbol, type(exc).__name__)
@@ -433,16 +433,26 @@ def candle_chart(symbol, direction, rows, volume):
     prices = [p for _,p,_ in levels]
     low = min(prices+[b[2] for b in bars])
     high = max(prices+[b[1] for b in bars])
+    raw = max(high-low, high*1e-8)/6
+    unit = 10**math.floor(math.log10(raw))
+    spacing = next(v for v in (1,1.5,2,2.5,3,4,5,6,8,10) if v*unit >= raw)*unit
+    low = math.floor(low/spacing)*spacing
+    high = math.ceil(high/spacing)*spacing
     def y(p):
         return round(460-336*(p-low)/max(high-low,high*1e-8))
-    img = Image.new("RGB",(1080,640),"#0d1626")
+    img = Image.new("RGB",(1220,640),"#0d1626")
     d = ImageDraw.Draw(img)
     def label(x,t,value,color,size=22):
         d.text((x,t),value,font=ImageFont.load_default(size=size),fill=color)
     label(30,22,symbol+"   /   "+direction,up if direction=="LONG" else down,34)
     label(742,30,f"15m   |   {len(bars)} closed candles",muted)
-    for i in range(5):
-        d.line((32,124+i*84,808,124+i*84),"#23354c")
+    label(837,78,"USDT",muted,17)
+    d.line((825,110,825,476),"#31445c")
+    for i in range(round((high-low)/spacing)+1):
+        price = low+i*spacing
+        tick = y(price)
+        d.line((32,tick,832,tick),"#23354c")
+        label(840,tick-12,f"{price:.8g}",muted,20)
     step = 764/len(bars)
     w = max(2,int(step*.33))
     peak = max(b[4] for b in bars) or 1
@@ -462,9 +472,10 @@ def candle_chart(symbol, direction, rows, volume):
         prev = pos
         for x in range(32,808,16):
             d.line((x,t,x+8,t),color,2)
-        d.line((808,t,830,pos),color,2)
-        label(840,pos-24,name,color,17)
-        label(840,pos-4,f"{p:.8g}",color,23)
+        d.line((808,t,825,t),color,3)
+        d.rounded_rectangle((980,pos-26,1210,pos+26),radius=8,fill="#162438",outline=color)
+        label(992,pos-23,{"TP":"TAKE PROFIT","SL":"STOP LOSS","ENTRY":"ENTRY"}[name],color,16)
+        label(992,pos-5,f"{p:.8g}",color,23)
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
@@ -527,11 +538,8 @@ def signal_message(direction, symbol, rsi_data, volume, lwc, flow, btc,
     stop, target = volume.get("stop_loss"), volume.get("take_profit")
     quality = volume.get("strict_quality") or {}
     lines = [f"<b>{emoji} #{ltr(symbol)} · {direction}</b>"]
-    if entry:
-        lines.append(f"💵 ورود پیشنهادی <code>{entry:.8g}</code>")
-    if stop is not None and target is not None:
-        rr = f" · R:R 1:{abs((target-entry)/(entry-stop)):.2g}" if entry and entry != stop else ""
-        lines.append(f"🛑 حد ضرر <code>{stop:.8g}</code>\n🎯 هدف <code>{target:.8g}</code>{rr}")
+    if entry and stop is not None and target is not None and entry != stop:
+        lines.append(f"R:R 1:{abs((target-entry)/(entry-stop)):.2g}")
     rsi = " · ".join(f"{tf} {rsi_data[tf]:.1f}" for tf in ("15m","1h","4h"))
     lines.extend([
         "", "<b>📊 قیمت و حجم</b>",
@@ -834,7 +842,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 signal_message(
                     direction, symbol, rsi_data, volume, lwc_coin,
                     flow_coin, btc, market, ai, oi, fg,
-                )
+                ), reference_price=volume.get("price")
             )
             if sent and sent[0] and chart_rows and os.getenv("SIGNAL_CHARTS","1") == "1":
                 chart = asyncio.create_task(send_chart(sent[0],symbol,direction,chart_rows,volume))
