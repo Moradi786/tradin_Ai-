@@ -440,12 +440,12 @@ def candle_chart(symbol, direction, rows, volume):
     high = math.ceil(high/spacing)*spacing
     def y(p):
         return round(460-336*(p-low)/max(high-low,high*1e-8))
-    img = Image.new("RGB",(1220,640),"#0d1626")
+    img = Image.new("RGB",(1000,640),"#0d1626")
     d = ImageDraw.Draw(img)
     def label(x,t,value,color,size=22):
         d.text((x,t),value,font=ImageFont.load_default(size=size),fill=color)
     label(30,22,symbol+"   /   "+direction+" POSITION",up if direction=="LONG" else down,34)
-    label(742,30,f"15m   |   {len(bars)} closed candles",muted)
+    label(676,30,f"15m   |   {len(bars)} closed candles",muted)
     label(837,78,"USDT",muted,17)
     d.line((825,110,825,476),"#31445c")
     for i in range(round((high-low)/spacing)+1):
@@ -467,7 +467,7 @@ def candle_chart(symbol, direction, rows, volume):
             top, bottom = sorted((y(entry),y(price)))
             overlay.rectangle((593,top,809,bottom),fill=shade)
             d.line((593,y(price),809,y(price)),ink,2)
-            if bottom-top >= 35:
+            if bottom-top >= 62:
                 label(625,(top+bottom)//2-11,f"{title}  {abs(price-entry)/entry:.2%}",ink,19)
         d.line((593,y(entry),809,y(entry)),blue,3)
         label(603,528,f"R:R   1 : {abs((tp-entry)/(sl-entry)):.3g}",blue,24)
@@ -484,17 +484,20 @@ def candle_chart(symbol, direction, rows, volume):
     label(32,593,"Volume",muted,19)
     if not position:
         label(620,593,"Latest candle  >",muted,19)
-    prev = 40
     for name,p,color in sorted(levels,key=lambda a:-a[1]):
         t = y(p)
-        pos = max(t,prev+54)
-        prev = pos
         for x in range(32,590 if position else 808,16):
             d.line((x,t,x+8,t),color,2)
         d.line((808,t,825,t),color,3)
-        d.rounded_rectangle((980,pos-26,1210,pos+26),radius=8,fill="#162438",outline=color)
-        label(992,pos-23,{"TP":"TAKE PROFIT","SL":"STOP LOSS","ENTRY":"ENTRY"}[name],color,16)
-        label(992,pos-5,f"{p:.8g}",color,23)
+        # Price labels belong to the position itself. Keep the scale unobstructed.
+        center = t
+        if name != "ENTRY":
+            center = min(t-18,y(entry)-36) if p > entry else max(t+18,y(entry)+36)
+        value = f"{p:.8g}"
+        font = ImageFont.load_default(size=21)
+        width = int(d.textlength(value,font=font)/2)+11
+        d.rounded_rectangle((701-width,center-15,701+width,center+15),radius=5,fill=color)
+        d.text((701,center),value,font=font,anchor="mm",fill="#091522")
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
