@@ -872,6 +872,8 @@ async def lifespan(app_instance: FastAPI):
     await v99_probe.run()
     v99_task = asyncio.create_task(v99_shadow.worker())
 
+    import shadow_ml
+    learning = asyncio.create_task(shadow_ml.worker())
     scanner_task = asyncio.create_task(scanner_loop())
     log.info("Scanner task started.")
 
@@ -884,9 +886,10 @@ async def lifespan(app_instance: FastAPI):
         diagnostics_task.cancel()
         api_probe_task.cancel()
         v99_task.cancel()
+        learning.cancel()
         scanner_task.cancel()
         telemenu_task.cancel()
-        await asyncio.gather(scanner_task, telemenu_task, v99_task, api_probe_task, diagnostics_task,
+        await asyncio.gather(learning, scanner_task, telemenu_task, v99_task, api_probe_task, diagnostics_task,
                              return_exceptions=True)
         if core.http_session and not core.http_session.closed:
             await core.http_session.close()
@@ -1107,3 +1110,4 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", "8000"))
     log.info("Starting uvicorn on 0.0.0.0:%d", port)
     uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")
+
