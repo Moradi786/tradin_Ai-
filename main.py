@@ -448,11 +448,20 @@ def candle_chart(symbol, direction, rows, volume):
     label(676,30,f"15m   |   {len(bars)} closed candles",muted)
     label(837,78,"USDT",muted,17)
     d.line((825,110,825,476),"#31445c")
+    ordered = sorted(levels, key=lambda a: -a[1])
+    centers = [y(p) for _, p, _ in ordered]
+    if len(centers) == 3:
+        centers[1] = max(148, min(436, centers[1]))
+    for j in range(len(centers)-2, -1, -1):
+        centers[j] = min(centers[j], centers[j+1]-36)
+    for j in range(len(centers)):
+        centers[j] = max(112 if j == 0 else centers[j-1]+36, centers[j])
     for i in range(round((high-low)/spacing)+1):
         price = low+i*spacing
         tick = y(price)
         d.line((32,tick,832,tick),"#23354c")
-        label(840,tick-12,f"{price:.8g}",muted,20)
+        if all(abs(tick-c)>30 for c in centers):
+            label(840,tick-12,f"{price:.8g}",muted,20)
     entry = float(volume["price"])
     tp = float(volume.get("take_profit") or 0)
     sl = float(volume.get("stop_loss") or 0)
@@ -484,20 +493,16 @@ def candle_chart(symbol, direction, rows, volume):
     label(32,593,"Volume",muted,19)
     if not position:
         label(620,593,"Latest candle  >",muted,19)
-    for name,p,color in sorted(levels,key=lambda a:-a[1]):
+    for (_,p,color), center in zip(ordered, centers):
         t = y(p)
         for x in range(32,590 if position else 808,16):
             d.line((x,t,x+8,t),color,2)
         d.line((808,t,825,t),color,3)
-        # Price labels belong to the position itself. Keep the scale unobstructed.
-        center = t
-        if name != "ENTRY":
-            center = min(t-18,y(entry)-36) if p > entry else max(t+18,y(entry)+36)
+        d.line((825,t,838,center),color,2)
+        d.rounded_rectangle((837,center-16,993,center+16),radius=5,fill=color)
         value = f"{p:.8g}"
-        font = ImageFont.load_default(size=21)
-        width = int(d.textlength(value,font=font)/2)+11
-        d.rounded_rectangle((701-width,center-15,701+width,center+15),radius=5,fill=color)
-        d.text((701,center),value,font=font,anchor="mm",fill="#091522")
+        font = ImageFont.load_default(size=21 if len(value)<=11 else 17)
+        d.text((915,center),value,font=font,anchor="mm",fill="#091522")
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
