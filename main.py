@@ -310,7 +310,7 @@ def market_text(market: dict, direction: str) -> str:
         details = market["short_details"]
         count = market["short"]
 
-    row = " ".join(
+    row = list(
         f"{check(details[k])}{k}" for k in
         ("BTC.D", "USDT.D", "OTHERS.D", "TOTAL", "TOTAL2", "TOTAL3")
     )
@@ -320,7 +320,7 @@ def market_text(market: dict, direction: str) -> str:
         if score is not None else ""
     )
     return (
-        f"{ltr(row)} · هم‌راستایی <b>{count}/6</b>"
+        f"{ltr('  '.join(row[:3]))}\n{ltr('  '.join(row[3:]))}\nهم‌راستایی <b>{count}/6</b>"
         f"{score_line}"
     )
 
@@ -414,7 +414,7 @@ _edits = set()
 
 def ml_text(values):
     a,b,c,d = map(float, values)
-    return (f"🤖 پیش‌بینی ۴ساعته · میانگین <b>{(a+b+c+d)/4:.1%}</b>\n"
+    return (f"<b>🤖 پیش‌بینی ۴ساعته</b>\nمیانگین <b>{(a+b+c+d)/4:.1%}</b>\n"
             f"XGBoost {a:.1%} │ LightGBM {b:.1%}\n"
             f"CatBoost {c:.1%} │ Logistic {d:.1%}")
 
@@ -450,26 +450,30 @@ def signal_message(direction, symbol, rsi_data, volume, lwc, flow, btc,
     quality = volume.get("strict_quality") or {}
     lines = [f"<b>{emoji} #{ltr(symbol)} · {direction}</b>"]
     if entry:
-        lines.append(f"💵 ورود <code>{entry:.8g}</code>")
+        lines.append(f"💵 ورود پیشنهادی <code>{entry:.8g}</code>")
     if stop is not None and target is not None:
         rr = f" · R:R 1:{abs((target-entry)/(entry-stop)):.2g}" if entry and entry != stop else ""
-        lines.append(f"🛑 <code>{stop:.8g}</code> │ 🎯 <code>{target:.8g}</code>{rr}")
+        lines.append(f"🛑 حد ضرر <code>{stop:.8g}</code>\n🎯 هدف <code>{target:.8g}</code>{rr}")
     rsi = " · ".join(f"{tf} {rsi_data[tf]:.1f}" for tf in ("15m","1h","4h"))
     lines.extend([
-        f"📊 RSI │ {ltr(rsi)}",
-        f"📈 حجم {volume['volume_ratio']:.2f}x · خرید {volume['buy_ratio']:.1%} · تغییر {volume['price_move']:+.2f}%",
-        f"🕒 24h {fmt_big(volume.get('volume_24h_btc',0))} BTC │ F&G {fg_text(fg) if fg else '—'}",
-        f"📦 OI {oi_text(oi) if oi else '—'}",
-        f"💰 {flow_text(flow) if flow else 'جریان پول —'}",
-        f"₿ {btc_text(btc)}",
-        f"🌍 {market_text(market,direction)}",
-        f"🌐 LWC {lwc_text(lwc) if lwc else '—'}",
+        "", "<b>📊 قیمت و حجم</b>",
+        f"RSI │ {ltr(rsi)}",
+        f"حجم {volume['volume_ratio']:.2f}x · خرید {volume['buy_ratio']:.1%}\nتغییر قیمت {volume['price_move']:+.2f}%",
+        f"حجم ۲۴ساعته {fmt_big(volume.get('volume_24h_btc',0))} BTC │ F&G {fg_text(fg) if fg else '—'}",
+        "", "<b>💰 جریان پول</b>",
+        f"OI {oi_text(oi) if oi else '—'}",
+        f"{flow_text(flow) if flow else 'جریان پول —'}",
+        "", "<b>🌍 وضعیت بازار</b>",
+        f"{btc_text(btc)}",
+        f"{market_text(market,direction)}",
+        f"LWC {lwc_text(lwc) if lwc else '—'}",
     ])
     if quality.get("score") is not None:
         lines.append(f"🧪 کیفیت {quality['score']}/100 · تأیید {quality.get('passed','—')}/{quality.get('total',6)}")
+    lines.append("")
     lines.append(ML_WAIT if tracker.TRACKING_ENABLED else "🤖 ثبت نتایج غیرفعال است")
     if ai and not ai.startswith("AI فعال نیست"):
-        lines.append(escape(ai[:500]))
+        lines.append("\n<b>تحلیل تکمیلی</b>\n" + escape(ai[:500]))
     return "\n".join(lines+[FOOTER])
 
 
