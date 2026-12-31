@@ -489,19 +489,15 @@ def candle_chart(symbol, direction, rows, volume):
                 direction == "SHORT" and 0 < tp < entry < sl)
     if position:
         overlay = ImageDraw.Draw(img, "RGBA")
-        for price, shade, ink, title in (
-            (tp, (18,195,148,85), up, "Reward"),
-            (sl, (238,67,98,85), down, "Risk"),
+        for price, shade, ink in (
+            (tp, (18,195,148,85), up),
+            (sl, (238,67,98,85), down),
         ):
             top, bottom = sorted((y(entry),y(price)))
             for row in range(top,bottom+1):
                 alpha = 32+round(84*abs(row-y(entry))/max(1,bottom-top))
                 overlay.line((593,row,809,row),shade[:3]+(alpha,))
             d.line((593,y(price),809,y(price)),ink,2)
-            if bottom-top >= 62:
-                mid = (top+bottom)//2
-                label(701,mid-15,title.upper(),ink,16,"mm")
-                label(701,mid+11,f"{abs(price-entry)/entry:.2%}",ink,25,"mm",True)
         d.line((593,y(entry),809,y(entry)),blue,3)
     step = (557 if position else 764)/len(bars)
     w = max(2,int(step*.33))
