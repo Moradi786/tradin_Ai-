@@ -440,14 +440,30 @@ def candle_chart(symbol, direction, rows, volume):
     high = math.ceil(high/spacing)*spacing
     def y(p):
         return round(460-336*(p-low)/max(high-low,high*1e-8))
-    img = Image.new("RGB",(1000,640),"#0d1626")
+    img = Image.new("RGB",(1000,664),"#0a111e")
     d = ImageDraw.Draw(img)
-    def label(x,t,value,color,size=22):
-        d.text((x,t),value,font=ImageFont.load_default(size=size),fill=color)
-    label(30,22,symbol+"   /   "+direction+" POSITION",up if direction=="LONG" else down,34)
-    label(676,30,f"15m   |   {len(bars)} closed candles",muted)
-    label(837,78,"USDT",muted,17)
+    fonts = {}
+    def label(x,t,value,color,size=22,anchor="lt",bold=False):
+        if size not in fonts:
+            fonts[size] = ImageFont.load_default(size=size)
+        d.text((x,t),value,font=fonts[size],fill=color,anchor=anchor,
+               stroke_width=int(bold),stroke_fill=color)
+    accent = up if direction=="LONG" else down
+    d.rounded_rectangle((14,12,985,88),16,fill="#131f32")
+    for x,a,b in [(40,48,64),(52,38,53),(64,33,45)]:
+        d.line((x,a-6,x,b+6),accent,2)
+        d.rounded_rectangle((x-4,a,x+4,b),2,fill=accent)
+    size = min(34, 535//max(1,len(symbol)))
+    label(88,50,symbol,"#f2f7ff",size,"lm",True)
+    d.rounded_rectangle((458,27,682,73),12,fill="#103936" if direction=="LONG" else "#42212f")
+    label(570,50,direction+" POSITION",accent,23,"mm",True)
+    label(720,50,"15m","#eaf1ff",26,"lm",True)
+    d.line((793,34,793,66),"#354761",2)
+    label(818,50,f"{len(bars)} candles",muted,22,"lm")
+    d.rounded_rectangle((16,102,818,484),12,fill="#0f1929")
     d.line((825,110,825,476),"#31445c")
+    for x in range(120,815,96):
+        d.line((x,110,x,476),"#18263a")
     ordered = sorted(levels, key=lambda a: -a[1])
     centers = [y(p) for _, p, _ in ordered]
     if len(centers) == 3:
@@ -461,7 +477,7 @@ def candle_chart(symbol, direction, rows, volume):
         tick = y(price)
         d.line((32,tick,832,tick),"#23354c")
         if all(abs(tick-c)>30 for c in centers):
-            label(840,tick-12,f"{price:.8g}",muted,20)
+            label(840,tick,f"{price:.8g}",muted,20,"lm")
     entry = float(volume["price"])
     tp = float(volume.get("take_profit") or 0)
     sl = float(volume.get("stop_loss") or 0)
@@ -474,12 +490,18 @@ def candle_chart(symbol, direction, rows, volume):
             (sl, (238,67,98,85), down, "Risk"),
         ):
             top, bottom = sorted((y(entry),y(price)))
-            overlay.rectangle((593,top,809,bottom),fill=shade)
+            for row in range(top,bottom+1):
+                alpha = 32+round(84*abs(row-y(entry))/max(1,bottom-top))
+                overlay.line((593,row,809,row),shade[:3]+(alpha,))
             d.line((593,y(price),809,y(price)),ink,2)
             if bottom-top >= 62:
-                label(625,(top+bottom)//2-11,f"{title}  {abs(price-entry)/entry:.2%}",ink,19)
+                mid = (top+bottom)//2
+                label(701,mid-15,title.upper(),ink,16,"mm")
+                label(701,mid+11,f"{abs(price-entry)/entry:.2%}",ink,25,"mm",True)
         d.line((593,y(entry),809,y(entry)),blue,3)
-        label(603,528,f"R:R   1 : {abs((tp-entry)/(sl-entry)):.3g}",blue,24)
+        d.rounded_rectangle((608,516,808,614),14,fill="#15263e")
+        label(708,543,"RISK / REWARD",muted,17,"mm")
+        label(708,581,f"1 : {abs((tp-entry)/(sl-entry)):.3g}",blue,30,"mm",True)
     step = (557 if position else 764)/len(bars)
     w = max(2,int(step*.33))
     peak = max(b[4] for b in bars) or 1
@@ -489,17 +511,27 @@ def candle_chart(symbol, direction, rows, volume):
         d.line((x,y(h),x,y(l)),color,2)
         top,bottom = sorted((y(o),y(c)))
         d.rectangle((x-w,top,x+w,max(top+1,bottom)),color)
-        d.rectangle((x-w,580-round(68*v/peak),x+w,580),color)
-    label(32,593,"Volume",muted,19)
-    if not position:
-        label(620,593,"Latest candle  >",muted,19)
+        d.rounded_rectangle((x-w,604-round(76*v/peak),x+w,604),2,fill="#258d80" if c>=o else "#ad455e")
+    label(32,499,"VOLUME",muted,17)
+    label(840,499,"USDT",muted,17)
+    import datetime as dt
+    try:
+        times = [dt.datetime.fromtimestamp(int(r[0])/1000,dt.timezone.utc)
+                 for r in rows[-48:]]
+        if times[0].year >= 2010 and len(times)>=10:
+            for i in (0,len(times)//2,len(times)-1):
+                label(round(36+(i+.5)*step),630,times[i].strftime("%H:%M"),muted,
+                      19,"lm" if i==0 else "rm" if i==len(times)-1 else "mm")
+            label(840,630,"UTC",muted,18,"lm")
+    except (ValueError,TypeError,OverflowError,OSError):
+        pass
     for (_,p,color), center in zip(ordered, centers):
         t = y(p)
         for x in range(32,590 if position else 808,16):
-            d.line((x,t,x+8,t),color,2)
+            d.line((x,t,x+6,t),color,1)
         d.line((808,t,825,t),color,3)
         d.line((825,t,832,center),color,2)
-        label(840,center-12,f"{p:.8g}",color,20)
+        label(840,center,f"{p:.8g}",color,22,"lm",True)
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
