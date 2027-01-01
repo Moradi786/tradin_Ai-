@@ -419,7 +419,28 @@ _edits = set()
 _chart_gate = asyncio.Semaphore(1)
 
 
-def candle_chart(symbol, direction, rows, volume):
+def body_levels(closed):
+    """Last confirmed two-sided pivots on the open/close envelope, oldest first."""
+    import math
+    try:
+        bodies = [sorted((float(r[1]), float(r[4]))) for r in closed[-20:]]
+    except (ValueError, TypeError, IndexError, KeyError):
+        return None, None
+    if len(bodies)<5 or not all(0<a<=b and math.isfinite(b) for a,b in bodies):
+        return None, None
+
+    def pivot(values):
+        for i in range(len(values)-3, 1, -1):
+            p = values[i]
+            if (p >= max(values[i-2:i]) and p >= max(values[i+1:i+3])
+                    and p > min(values[i-2:i]) and p > min(values[i+1:i+3])):
+                return abs(p)
+        return None
+
+    return pivot([-a for a,b in bodies]), pivot([b for a,b in bodies])
+
+
+def candle_chart(symbol, direction, rows, volume, higher=None):
     import io
     import math
     from PIL import Image, ImageDraw, ImageFont
@@ -435,6 +456,11 @@ def candle_chart(symbol, direction, rows, volume):
               [("ENTRY","price",blue),("TP","take_profit",up),("SL","stop_loss",down)]
               if volume.get(key) is not None]
     prices = [p for _,p,_ in levels]
+    frames = [("4H","#ffc464",1),("1H","#bf9aff",14),("15m","#6bd9ff",7)]
+    sources = {**(higher or {}), "15m":rows}
+    guides = [(tf,color,dash,body_levels(sources.get(tf) or []))
+              for tf,color,dash in frames]
+    prices.extend(p for _,_,_,pair in guides for p in pair if p is not None)
     low = min(prices+[b[2] for b in bars])
     high = max(prices+[b[1] for b in bars])
     raw = max(high-low, high*1e-8)/6
@@ -444,7 +470,7 @@ def candle_chart(symbol, direction, rows, volume):
     high = math.ceil(high/spacing)*spacing
     def y(p):
         return round(460-336*(p-low)/max(high-low,high*1e-8))
-    img = Image.new("RGB",(1000,664),"#0a111e")
+    img = Image.new("RGB",(1000,788),"#0a111e")
     d = ImageDraw.Draw(img)
     fonts = {}
     def label(x,t,value,color,size=22,anchor="lt",bold=False):
@@ -460,7 +486,7 @@ def candle_chart(symbol, direction, rows, volume):
     size = min(34, 535//max(1,len(symbol)))
     label(88,50,symbol,"#f2f7ff",size,"lm",True)
     d.rounded_rectangle((458,27,682,73),12,fill="#103936" if direction=="LONG" else "#42212f")
-    label(570,50,direction+" POSITION",accent,23,"mm",True)
+    label(570,50,direction+(" BREAKOUT" if volume.get("_breakout") else " POSITION"),accent,21,"mm",True)
     label(720,50,"15m","#eaf1ff",26,"lm",True)
     d.line((793,34,793,66),"#354761",2)
     label(818,50,f"{len(bars)} candles",muted,22,"lm")
@@ -499,6 +525,22 @@ def candle_chart(symbol, direction, rows, volume):
                 overlay.line((593,row,809,row),shade[:3]+(alpha,))
             d.line((593,y(price),809,y(price)),ink,2)
         d.line((593,y(entry),809,y(entry)),blue,3)
+    # Each timeframe has its own legend and line pattern.
+    for index,(tf,ink,dash,pair) in enumerate(guides):
+        left = 16+index*326
+        d.rounded_rectangle((left,662,left+316,775),12,fill="#131f32")
+        label(left+16,685,tf,ink,21,"lm",True)
+        for start,end,t in [(left+82,left+295,685)]+[
+                (32,588 if position else 808,y(p)) for p in pair if p is not None]:
+            if dash == 1:
+                d.line((start,t,end,t),ink,2)
+            else:
+                for x in range(start+index*3,end,dash):
+                    d.line((x,t,min(end,x+dash//2),t),ink,2)
+        for row,(title,p) in enumerate(zip(("Support","Resistance"),pair)):
+            t = 721+row*30
+            label(left+16,t,title,muted,19,"lm")
+            label(left+298,t,f"{p:.8g}" if p is not None else "-",ink,21,"rm")
     step = (557 if position else 764)/len(bars)
     w = max(2,int(step*.33))
     peak = max(b[4] for b in bars) or 1
@@ -534,12 +576,23 @@ def candle_chart(symbol, direction, rows, volume):
     return buf.getvalue()
 
 
-async def send_chart(message_id, symbol, direction, rows, volume):
+async def send_chart(message_id, symbol, direction, rows, volume, four=()):
     try:
         import aiohttp
         import json
         async with _chart_gate:
-            png = await asyncio.to_thread(candle_chart,symbol,direction,rows,volume)
+            higher = {}
+            try:
+                cutoff = int(rows[-1][0])+900000
+                def closed(data, period):
+                    return [r for r in data if int(r[0])+period <= cutoff]
+                higher["4H"] = closed(four or [],14400000)
+                hourly = await asyncio.wait_for(
+                    klines(symbol,"1h",core.TREND_EMA_PERIOD+60),timeout=6)
+                higher["1H"] = closed(hourly or [],3600000)
+            except Exception as exc:
+                log.warning("Chart context incomplete: %s",type(exc).__name__)
+            png = await asyncio.to_thread(candle_chart,symbol,direction,rows,volume,higher)
             form = aiohttp.FormData()
             form.add_field("chat_id",str(TELEGRAM_CHAT_ID))
             form.add_field("reply_parameters",json.dumps({"message_id":message_id}))
@@ -721,7 +774,13 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     cooldown = breakout.BREAKOUT_COOLDOWN
                     message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
                 if can_send_cooldown(key, cooldown):
-                    await telegram(symbol, message)
+                    level_sent = await telegram(symbol, message)
+                    if (kind == "BREAKOUT" and level_sent and level_sent[0] and chart_rows
+                            and os.getenv("SIGNAL_CHARTS","1") == "1"):
+                        task = asyncio.create_task(send_chart(level_sent[0],symbol,direction,
+                                                              chart_rows,dict(volume,_breakout=True),level_rows))
+                        _edits.add(task)
+                        task.add_done_callback(_edits.discard)
                     log.info("%s: %s %s", kind, symbol, direction or level_signal.get("level_type", ""))
                     await tracker.record_signal(
                         "LEVEL_WATCH" if kind == "WATCH" else "LEVEL_EARLY" if kind == "EARLY" else "BREAKOUT",
@@ -898,7 +957,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 ), reference_price=volume.get("price")
             )
             if sent and sent[0] and chart_rows and os.getenv("SIGNAL_CHARTS","1") == "1":
-                chart = asyncio.create_task(send_chart(sent[0],symbol,direction,chart_rows,volume))
+                chart = asyncio.create_task(send_chart(sent[0],symbol,direction,chart_rows,volume,level_rows))
                 _edits.add(chart)
                 chart.add_done_callback(_edits.discard)
             log.info("SIGNAL: %s %s", direction, symbol)
