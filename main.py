@@ -443,7 +443,7 @@ def body_levels(closed, *, anchors=False):
     return pivot([-a for a,b in bodies]), pivot([b for a,b in bodies])
 
 
-PROXIMITY_BARS = 150
+PROXIMITY_BARS = 100
 
 
 async def proximity_history(symbol, rows):
