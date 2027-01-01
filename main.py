@@ -443,6 +443,27 @@ def body_levels(closed, *, anchors=False):
     return pivot([-a for a,b in bodies]), pivot([b for a,b in bodies])
 
 
+PROXIMITY_BARS = 250
+
+
+async def proximity_history(symbol, rows):
+    """Fetch once per alert. End at the original closed signal candle."""
+    if len(rows) >= PROXIMITY_BARS:
+        return rows[-PROXIMITY_BARS:]
+    try:
+        end = int(rows[-1][0])
+        history = await asyncio.wait_for(klines(symbol,"15m",PROXIMITY_BARS+2),timeout=15)
+        closed = [r for r in history if int(r[0])<=end][-PROXIMITY_BARS:]
+        if (len(closed)>len(rows) and
+                all(int(r[0])==end-i*900000 for i,r in enumerate(reversed(closed))) and
+                all(float(a[4])==float(b[4]) for a,b in zip(reversed(closed),reversed(rows)))):
+            return closed
+    except Exception as exc:
+        log.warning("Proximity history %s: %s",symbol,type(exc).__name__)
+    log.info("Using original alert candles for %s (%d)",symbol,len(rows))
+    return rows
+
+
 def proximity_context(signal, rows):
     # These are the levels printed by WATCH/EARLY, not breakout pivots.
     level = "SUPPORT" if signal["level_type"] == "SUPPORT" else "RESISTANCE"
@@ -469,7 +490,9 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     lo = min([b[2] for b in bars]+[p for p,*_ in lines])
     hi = max([b[1] for b in bars]+[p for p,*_ in lines])
     span = max(hi-lo,hi*1e-6)
-    img = Image.new("RGB",(960,1300),"#101010")
+    wide = "title" in higher and len(bars)>48
+    extra = 1344 if wide else 0
+    img = Image.new("RGB",(960+extra,1300),"#101010")
     d = ImageDraw.Draw(img)
     fonts = {n:ImageFont.load_default(size=n) for n in (20,22,24,28,34)}
     def text(x,t,s,c,size=24,anchor="lm"):
@@ -478,10 +501,10 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     last = bars[-1][3]
     change = last/bars[-2][3]-1
     text(24,44,symbol,"#eeeeee",34)
-    text(930,44,higher.get("title",direction+" BREAKOUT")+"   /   "+higher["tf"],muted,24,"rm")
+    text(930+extra,44,higher.get("title",direction+" BREAKOUT")+"   /   "+higher["tf"],muted,24,"rm")
     text(24,93,f"{last-bars[-2][3]:+.7g}  ({change:+.2%})",cyan if change>=0 else "#ec8585",28)
     for i,(tf,color,dash) in enumerate(styles):
-        x = 440+i*(235 if "title" in higher else 166)
+        x = extra+440+i*(235 if "title" in higher else 166)
         if any(sources.get(tf, ())):
             for j in range(0,60,dash or 60):
                 d.line((x+j,93,x+j+(dash//2 if dash else 60),93),color,3)
@@ -501,9 +524,9 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     for i in range(9):
         price = hi+span*(.1-i*.15)
         if all(abs(y(price)-center)>40 for center in centers):
-            text(804,y(price),f"{price:.8g}",muted,22)
-    step = 665/len(bars)
-    w = max(2,round(step*.34))
+            text(804+extra,y(price),f"{price:.8g}",muted,22)
+    step = (665+extra)/len(bars)
+    w = max(1,int(step*.34)) if wide else max(2,round(step*.34))
     xs = [round(14+step*(i+.5)) for i in range(len(bars))]
     peak = max(b[4] for b in bars) or 1
     for x,(o,h,l,c,v) in zip(xs,bars):
@@ -515,25 +538,27 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     times = [int(r[0]) for r in rows[-len(bars):]]
     for p,stamp,color,dash in lines:
         x = next((x for x,t in zip(xs,times) if t>=stamp),xs[-1])
-        for a in range(x,746,dash or 800):
-            d.line((a,y(p),min(746,a+(dash//2 if dash else 800)),y(p)),color,2 if dash else 4)
-    for x in range(0,746,10):
+        for a in range(x,746+extra,dash or (800+extra)):
+            d.line((a,y(p),min(746+extra,a+(dash//2 if dash else 800+extra)),y(p)),color,2 if dash else 4)
+    for x in range(0,746+extra,10):
         d.line((x,y(last),x+3,y(last)),cyan,2)
     for (p,color),center in zip(labels,centers):
-        d.line((746,y(p),794,center),color,2)
+        d.line((746+extra,y(p),794+extra,center),color,2)
         value = f"{p:.8g}"
         size = 22 if fonts[22].getlength(value)<=150 else 20
         if color == cyan:
-            d.rounded_rectangle((794,center-22,954,center+22),7,fill=cyan)
-            text(874,center,value,"#081317",size,"mm")
+            d.rounded_rectangle((794+extra,center-22,954+extra,center+22),7,fill=cyan)
+            text(874+extra,center,value,"#081317",size,"mm")
         else:
-            text(804,center,value,muted,size)
+            text(804+extra,center,value,muted,size)
     text(18,992,"VOLUME",muted,20)
-    text(930,1196,f"{bars[-1][4]:,.4g}",muted,22,"rm")
-    for i,anchor in [(0,"lm"),(len(times)//2,"mm"),(len(times)-1,"rm")]:
+    text(930+extra,1196,f"{bars[-1][4]:,.4g}",muted,22,"rm")
+    ticks = [0,len(times)//2,len(times)-1] if not wide else [round((len(times)-1)*n/6) for n in range(7)]
+    for i in ticks:
+        anchor = "lm" if i==0 else "rm" if i==ticks[-1] else "mm"
         stamp = dt.datetime.fromtimestamp(times[i]/1000,dt.timezone.utc)
-        text(xs[i],1257,stamp.strftime("%H:%M"),muted,22,anchor)
-    text(930,1257,"UTC",muted,22,"rm")
+        text(xs[i],1257,stamp.strftime("%d %b %H:%M" if wide else "%H:%M"),muted,22,anchor)
+    text(930+extra,1257,"UTC",muted,22,"rm")
     buf = io.BytesIO()
     img.save(buf,format="PNG")
     return buf.getvalue()
@@ -671,7 +696,8 @@ def candle_chart(symbol, direction, rows, volume, higher=None):
     import io
     import math
     from PIL import Image, ImageDraw, ImageFont
-    bars = [tuple(map(float, r[1:6])) for r in rows[-48:]]
+    count = PROXIMITY_BARS if volume.get("_breakout") and "title" in (higher or {}) else 48
+    bars = [tuple(map(float, r[1:6])) for r in rows[-count:]]
     if len(bars) < 2 or bars[-1][3] != float(volume["price"]):
         raise ValueError("Missing or stale chart")
     for o,h,l,c,v in bars:
@@ -813,6 +839,10 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
             higher = {}
             if volume.get("_breakout"):
                 higher = volume["_context"]
+                if "title" in higher:
+                    rows = await proximity_history(symbol,rows)
+                    higher = dict(higher, guides={k:[(p,int(rows[0][0])) for p,_ in levels]
+                                                 for k,levels in higher["guides"].items()})
             else:
                 try:
                     cutoff = int(rows[-1][0])+900000
