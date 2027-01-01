@@ -529,31 +529,89 @@ BREAKOUT_MIN_BTC = 100
 BREAKOUT_BARS = 290
 
 
+BREAKOUT_TOUCHES = 3 if os.getenv("BREAKOUT_MIN_TOUCHES") == "3" else 2
+TOUCH_ATR = 0.15
+REACTION_ATR = 0.50
+
+
+def breakout_turns(rows, side):
+    """Confirmed body pivots with a directional rebound within two 4h closes."""
+    import math
+    sign = 1 if side else -1
+    edges, closes, ranges = [], [], []
+    for row in rows:
+        o,h,l,c = map(float,row[1:5])
+        if not (0 < l <= min(o,c) <= max(o,c) <= h and all(map(math.isfinite,(o,h,l,c)))):
+            return []
+        prev = closes[-1] if closes else o
+        ranges.append(max(h,prev)-min(l,prev))
+        closes.append(c)
+        edges.append(max(sign*o,sign*c))
+    turns = []
+    for i in range(14,len(rows)-2):
+        p = edges[i]
+        left,right = edges[i-2:i],edges[i+1:i+3]
+        if p < max(left+right) or p <= min(left) or p <= min(right):
+            continue
+        atr = sum(ranges[i-14:i])/14
+        if atr > 0 and p-min(sign*c for c in closes[i+1:i+3]) >= REACTION_ATR*atr:
+            turns.append((i,sign*p,atr))
+    return turns
+
+
+def trace_body(frames, point, side):
+    path = [point]
+    for key,parent,period in (("1H",14400000,3600000),("15m",3600000,900000)):
+        stamp = path[-1][1]
+        children = [r for r in frames[key] if stamp <= int(r[0]) < stamp+parent]
+        if [int(r[0]) for r in children] != list(range(stamp,stamp+parent,period)):
+            path.append(path[-1])
+            continue
+        extreme = max if side else min
+        path.append(extreme((extreme(float(r[1]),float(r[4])),int(r[0])) for r in children))
+    return path
+
+
+def tested_level(frames, side):
+    rows = frames["4H"]
+    turns = breakout_turns(rows,side)
+    sign = 1 if side else -1
+    # Frames stop before the signal bar. Only historical closes invalidate a line.
+    for pos in range(len(turns)-1, BREAKOUT_TOUCHES-2, -1):
+        i,price,atr = turns[pos]
+        hits = [i]
+        for j,other,prior_atr in reversed(turns[:pos]):
+            if hits[-1]-j >= 3 and abs(price-other) <= TOUCH_ATR*min(atr,prior_atr):
+                hits.append(j)
+                if len(hits) == BREAKOUT_TOUCHES:
+                    break
+        if len(hits) < BREAKOUT_TOUCHES:
+            continue
+        start = int(rows[hits[-1]][0])+14400000
+        path = trace_body(frames,(price,int(rows[i][0])),side)
+        if any(abs(path[-1][0]-turn_price) > TOUCH_ATR*turn_atr
+               for index,turn_price,turn_atr in turns if index in hits):
+            continue
+        if any(sign*(float(r[4])-price) > 0 for r in rows[hits[-1]+1:]):
+            continue
+        if any(sign*(float(r[4])-path[-1][0]) > 0
+               for candles in frames.values() for r in candles if int(r[0]) >= start):
+            continue
+        return path
+    return None
+
+
 def refine_levels(frames):
-    """Trace each confirmed 4h turn through the bodies inside its time window."""
-    levels = body_levels(frames["4H"], anchors=True)
-    if not all(levels) or levels[0][0]>=levels[1][0]:
+    paths = [tested_level(frames,side) for side in (0,1)]
+    if not all(paths):
         return (None,None), {}
-    guides = {"4H": levels}
-    for key, parent, period in (("1H",14400000,3600000),("15m",3600000,900000)):
-        refined = []
-        for side, point in enumerate(levels):
-            if point is None:
-                refined.append(None)
-                continue
-            price, stamp = point
-            children = [r for r in frames[key] if stamp <= int(r[0]) < stamp+parent]
-            if [int(r[0]) for r in children] != list(range(stamp,stamp+parent,period)):
-                refined.append(point)
-                continue
-            extreme = max if side else min
-            candidates = [(extreme(float(r[1]),float(r[4])),int(r[0])) for r in children]
-            refined.append(extreme(candidates))
-        if all(refined) and refined[0][0] >= refined[1][0]:
-            refined = list(levels)
-        guides[key] = tuple(p if p != old else None for p,old in zip(refined,levels))
-        levels = tuple(refined)
-    return levels, guides
+    guides = {}
+    for i,key in enumerate(("4H","1H","15m")):
+        levels = tuple(path[i] for path in paths)
+        if levels[0][0] >= levels[1][0]:
+            return (None,None), {}
+        guides[key] = tuple(path[i] if not i or path[i]!=path[i-1] else None for path in paths)
+    return levels,guides
 
 
 async def confirmed_breakout(symbol, quarter_rows, turnover):
