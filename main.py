@@ -561,46 +561,37 @@ async def confirmed_breakout(symbol, quarter_rows, turnover):
     if turnover < BREAKOUT_MIN_BTC:
         return None
     now = int(time.time()*1000)
-    try:
-        five = await klines(symbol,"5m",max(51,core.VOLUME_LOOKBACK+2))
-    except Exception as exc:
-        log.warning("5m unavailable %s: %s",symbol,type(exc).__name__)
-        five = []
-    histories = {}
-    choices = []
-    for tf, period, raw in (("15m",900000,quarter_rows),("5m",300000,five)):
-        cutoff = now//period*period
-        rows = [r for r in (raw or []) if int(r[0])+period <= cutoff]
-        n = core.VOLUME_LOOKBACK
-        if n < 1 or len(rows)<n+1 or [int(r[0]) for r in rows[-n-1:]] != list(range(cutoff-(n+1)*period,cutoff,period)):
-            continue
-        avg = sum(float(r[5]) for r in rows[-n-1:-1])/n
-        ratio = float(rows[-1][5])/avg if avg>0 else 0
-        if ratio >= breakout.BREAKOUT_VOLUME_RATIO:
-            choices.append((cutoff,tf,period,rows,ratio))
-    for cutoff,tf,period,rows,ratio in sorted(choices,key=lambda x:-x[0]):
-        frames = {}
-        for label,interval,span in (("4H","4h",14400000),("1H","1h",3600000),("15m","15m",900000)):
-            if interval not in histories:
-                histories[interval] = await klines(symbol,interval,BREAKOUT_BARS+5) or []
-            end = (cutoff-period)//span*span
-            data = [r for r in histories[interval] if int(r[0])+span <= end][-BREAKOUT_BARS:]
-            if label=="4H" and [int(r[0]) for r in data] != list(range(end-BREAKOUT_BARS*span,end,span)):
-                break
-            frames[label] = data
-        if len(frames)!=3:
-            continue
-        (low,high),guides = refine_levels(frames)
-        if not low or not high or low[0]>=high[0]:
-            continue
-        bar = rows[-1]
-        previous = float(rows[-2][4])
-        price = float(bar[4])
-        buy = float(bar[10])/float(bar[7]) if len(bar)>10 and float(bar[7])>0 else .5
-        signal = breakout.detect_breakout(price,low[0],high[0],ratio,buy,float(frames["4H"][-1][4]))
-        if signal and (previous <= high[0] if signal["direction"]=="LONG" else previous >= low[0]):
-            signal["timeframe"] = tf
-            return signal, rows, {"guides":guides,"tf":tf}
+    tf, period = "15m", 900000
+    cutoff = now//period*period
+    rows = [r for r in (quarter_rows or []) if int(r[0])+period <= cutoff]
+    n = core.VOLUME_LOOKBACK
+    if n < 1 or len(rows)<n+1 or [int(r[0]) for r in rows[-n-1:]] != list(range(cutoff-(n+1)*period,cutoff,period)):
+        return None
+    avg = sum(float(r[5]) for r in rows[-n-1:-1])/n
+    ratio = float(rows[-1][5])/avg if avg>0 else 0
+    if ratio < breakout.BREAKOUT_VOLUME_RATIO:
+        return None
+    frames = {}
+    for label,interval,span in (("4H","4h",14400000),("1H","1h",3600000),("15m","15m",900000)):
+        history = await klines(symbol,interval,BREAKOUT_BARS+5) or []
+        end = (cutoff-period)//span*span
+        data = [r for r in history if int(r[0])+span <= end][-BREAKOUT_BARS:]
+        if label=="4H" and [int(r[0]) for r in data] != list(range(end-BREAKOUT_BARS*span,end,span)):
+            break
+        frames[label] = data
+    if len(frames)!=3:
+        return None
+    (low,high),guides = refine_levels(frames)
+    if not low or not high or low[0]>=high[0]:
+        return None
+    bar = rows[-1]
+    previous = float(rows[-2][4])
+    price = float(bar[4])
+    buy = float(bar[10])/float(bar[7]) if len(bar)>10 and float(bar[7])>0 else .5
+    signal = breakout.detect_breakout(price,low[0],high[0],ratio,buy,float(frames["4H"][-1][4]))
+    if signal and (previous <= high[0] if signal["direction"]=="LONG" else previous >= low[0]):
+        signal["timeframe"] = tf
+        return signal, rows, {"guides":guides,"tf":tf}
     return None
 
 
@@ -954,7 +945,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     cooldown = breakout.BREAKOUT_COOLDOWN
                     message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
                     tf = level_signal["timeframe"]
-                    message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}").replace("۱۵ دقیقه‌ای", "۵ دقیقه‌ای" if tf=="5m" else "۱۵ دقیقه‌ای")
+                    message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}")
                 if can_send_cooldown(key, cooldown):
                     level_sent = await telegram(symbol, message, reference_price=level_signal["price"] if kind == "BREAKOUT" else None)
                     if (kind == "BREAKOUT" and level_sent and level_sent[0] and signal_rows
