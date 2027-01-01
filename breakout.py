@@ -135,7 +135,6 @@ def breakout_message(symbol, signal, volume, flow=None, oi=None, btc_line=""):
     return f"""
 <b>{emoji} BREAKOUT {direction}</b>
 🪙 <b>#{symbol}</b>
-💵 قیمت فعلی: <code>{signal['price']:.8g}</code>
 🧱 سطح شکسته‌شده ({level}): <code>{broken_level:.8g}</code>
 🕯️ تایم‌فریم سطح 4h · قیمت و حجم 15m
 {btc_line}
