@@ -445,11 +445,11 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     import datetime as dt
     import io
     from PIL import Image, ImageDraw, ImageFont
-    sources = {**(higher or {}), "15m": rows}
+    sources = higher["guides"]
     styles = [("4H", "#21ba9d", 0), ("1H", "#b89aef", 22), ("15m", "#74b9ec", 9)]
     lines = []
     for tf, color, dash in styles:
-        for pivot in body_levels(sources.get(tf, []), anchors=True):
+        for pivot in sources[tf]:
             if pivot:
                 lines.append((*pivot, color, dash))
     lo = min([b[2] for b in bars]+[p for p,*_ in lines])
@@ -464,11 +464,11 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     last = bars[-1][3]
     change = last/bars[-2][3]-1
     text(24,44,symbol,"#eeeeee",34)
-    text(930,44,direction+" BREAKOUT   /   15m",muted,24,"rm")
+    text(930,44,direction+" BREAKOUT   /   "+higher["tf"],muted,24,"rm")
     text(24,93,f"{last-bars[-2][3]:+.7g}  ({change:+.2%})",cyan if change>=0 else "#ec8585",28)
     for i,(tf,color,dash) in enumerate(styles):
         x = 440+i*166
-        if sources.get(tf):
+        if any(sources.get(tf, ())):
             for j in range(0,60,dash or 60):
                 d.line((x+j,93,x+j+(dash//2 if dash else 60),93),color,3)
             text(x+74,93,tf,color,22)
@@ -508,26 +508,83 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     return buf.getvalue()
 
 
-async def breakout_history(symbol, rows, four):
-    cutoff = int(rows[-1][0])+900000
-    async def history(tf,period,fallback):
-        try:
-            data = await asyncio.wait_for(klines(symbol,tf,295),timeout=10)
-            valid = [r for r in data if int(r[0])+period<=cutoff][-290:]
-            if not valid or int(valid[-1][0])+period != cutoff//period*period:
-                raise ValueError("stale history")
-            if tf=="15m" and float(valid[-1][4]) != float(rows[-1][4]):
-                raise ValueError("close mismatch")
-            if len(valid)<290:
-                log.warning("Short history %s %s: %s",symbol,tf,len(valid))
-            return valid
-        except Exception as exc:
-            log.warning("Chart fallback %s %s: %s",symbol,tf,type(exc).__name__)
-            return [r for r in fallback if int(r[0])+period<=cutoff][-290:]
-    four_h,one_h,quarter = await asyncio.gather(
-        history("4h",14400000,four or []),history("1h",3600000,[]),
-        history("15m",900000,rows))
-    return quarter, {"4H":four_h,"1H":one_h}
+BREAKOUT_MIN_BTC = 100
+BREAKOUT_BARS = 290
+
+
+def refine_levels(frames):
+    """Trace each confirmed 4h turn through the bodies inside its time window."""
+    levels = body_levels(frames["4H"], anchors=True)
+    if not all(levels) or levels[0][0]>=levels[1][0]:
+        return (None,None), {}
+    guides = {"4H": levels}
+    for key, parent, period in (("1H",14400000,3600000),("15m",3600000,900000)):
+        refined = []
+        for side, point in enumerate(levels):
+            if point is None:
+                refined.append(None)
+                continue
+            price, stamp = point
+            children = [r for r in frames[key] if stamp <= int(r[0]) < stamp+parent]
+            if [int(r[0]) for r in children] != list(range(stamp,stamp+parent,period)):
+                refined.append(point)
+                continue
+            extreme = max if side else min
+            candidates = [(extreme(float(r[1]),float(r[4])),int(r[0])) for r in children]
+            refined.append(extreme(candidates))
+        if all(refined) and refined[0][0] >= refined[1][0]:
+            refined = list(levels)
+        guides[key] = tuple(p if p != old else None for p,old in zip(refined,levels))
+        levels = tuple(refined)
+    return levels, guides
+
+
+async def confirmed_breakout(symbol, quarter_rows, turnover):
+    import time
+    if turnover < BREAKOUT_MIN_BTC:
+        return None
+    now = int(time.time()*1000)
+    try:
+        five = await klines(symbol,"5m",max(51,core.VOLUME_LOOKBACK+2))
+    except Exception as exc:
+        log.warning("5m unavailable %s: %s",symbol,type(exc).__name__)
+        five = []
+    histories = {}
+    choices = []
+    for tf, period, raw in (("15m",900000,quarter_rows),("5m",300000,five)):
+        cutoff = now//period*period
+        rows = [r for r in (raw or []) if int(r[0])+period <= cutoff]
+        n = core.VOLUME_LOOKBACK
+        if n < 1 or len(rows)<n+1 or [int(r[0]) for r in rows[-n-1:]] != list(range(cutoff-(n+1)*period,cutoff,period)):
+            continue
+        avg = sum(float(r[5]) for r in rows[-n-1:-1])/n
+        ratio = float(rows[-1][5])/avg if avg>0 else 0
+        if ratio >= breakout.BREAKOUT_VOLUME_RATIO:
+            choices.append((cutoff,tf,period,rows,ratio))
+    for cutoff,tf,period,rows,ratio in sorted(choices,key=lambda x:-x[0]):
+        frames = {}
+        for label,interval,span in (("4H","4h",14400000),("1H","1h",3600000),("15m","15m",900000)):
+            if interval not in histories:
+                histories[interval] = await klines(symbol,interval,BREAKOUT_BARS+5) or []
+            end = (cutoff-period)//span*span
+            data = [r for r in histories[interval] if int(r[0])+span <= end][-BREAKOUT_BARS:]
+            if label=="4H" and [int(r[0]) for r in data] != list(range(end-BREAKOUT_BARS*span,end,span)):
+                break
+            frames[label] = data
+        if len(frames)!=3:
+            continue
+        (low,high),guides = refine_levels(frames)
+        if not low or not high or low[0]>=high[0]:
+            continue
+        bar = rows[-1]
+        previous = float(rows[-2][4])
+        price = float(bar[4])
+        buy = float(bar[10])/float(bar[7]) if len(bar)>10 and float(bar[7])>0 else .5
+        signal = breakout.detect_breakout(price,low[0],high[0],ratio,buy,float(frames["4H"][-1][4]))
+        if signal and (previous <= high[0] if signal["direction"]=="LONG" else previous >= low[0]):
+            signal["timeframe"] = tf
+            return signal, rows, {"guides":guides,"tf":tf}
+    return None
 
 
 def candle_chart(symbol, direction, rows, volume, higher=None):
@@ -675,7 +732,7 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
         async with _chart_gate:
             higher = {}
             if volume.get("_breakout"):
-                rows,higher = await breakout_history(symbol,rows,four)
+                higher = volume["_context"]
             else:
                 try:
                     cutoff = int(rows[-1][0])+900000
@@ -804,11 +861,11 @@ scan_semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
 async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                       market: dict, fg: Optional[dict],
                       quote_volume_24h: float = 0.0,
-                      btc_price: float = 0.0) -> None:
+                      btc_price: float = 0.0, breakout_only: bool = False) -> None:
     """تحلیل یک نماد: early watch، سیگنال نهایی و weakening."""
     async with scan_semaphore:
         try:
-            if os.getenv("V7_ENABLED", "0") == "1":
+            if not breakout_only and os.getenv("V7_ENABLED", "0") == "1":
                 try:
                     await v7_scan(symbol)
                 except Exception as exc:
@@ -827,19 +884,30 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 btc_pair(symbol),
             )
 
+            # Keep the original 20-bar range only for independent proximity alerts.
             # ==========================
-            # SUPPORT / RESISTANCE EARLY WARNING + BREAKOUT
-            # ==========================
-            # هشدار نزدیک سطح، سپس تأیید شکست با بسته‌شدن کندل 15m
+
             level_rows = await klines(symbol, "4h", breakout.LEVEL_LOOKBACK + 5)
-            level_signal = await breakout.analyze(symbol, volume, flow_coin, rows=level_rows)
+            result = None
+            try:
+                result = await confirmed_breakout(symbol, chart_rows, volume["volume_24h_btc"])
+            except Exception as exc:
+                log.warning("Breakout data unavailable %s: %s",symbol,type(exc).__name__)
+            if result:
+                level_signal, signal_rows, context = result
+            elif breakout_only:
+                return
+            else:
+                level_signal = await breakout.analyze(symbol, volume, flow_coin, rows=level_rows)
+                if level_signal and level_signal["kind"] == "BREAKOUT":
+                    level_signal = None
             pre = premove.detect_premove(symbol, volume, flow_coin, oi)
             rot = premove.detect_rotation(symbol, volume, flow_coin, oi, market)
             dump = premove.detect_btc_dump(symbol, volume, flow_coin, oi, market)
             weak = await weakening.detect_weakening(symbol, flow_coin, oi, volume.get("closes"), volume.get("recent_volume", []))
             comparison_frame = None
             try:
-                comparison_frame = await alert_ab.begin(symbol, volume, lwc_coin, flow_coin, oi, market, level_rows, pre, rot, dump, weak, level_signal)
+                comparison_frame = None if breakout_only else await alert_ab.begin(symbol, volume, lwc_coin, flow_coin, oi, market, level_rows, pre, rot, dump, weak, level_signal)
             except Exception as exc:
                 log.warning("LEGACY_AB sample skipped: %s", type(exc).__name__)
             sides = set()
@@ -868,19 +936,23 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     key = f"BREAKOUT:{direction}:{symbol}"
                     cooldown = breakout.BREAKOUT_COOLDOWN
                     message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
+                    tf = level_signal["timeframe"]
+                    message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}").replace("۱۵ دقیقه‌ای", "۵ دقیقه‌ای" if tf=="5m" else "۱۵ دقیقه‌ای")
                 if can_send_cooldown(key, cooldown):
-                    level_sent = await telegram(symbol, message, reference_price=volume.get("price") if kind == "BREAKOUT" else None)
-                    if (kind == "BREAKOUT" and level_sent and level_sent[0] and chart_rows
+                    level_sent = await telegram(symbol, message, reference_price=level_signal["price"] if kind == "BREAKOUT" else None)
+                    if (kind == "BREAKOUT" and level_sent and level_sent[0] and signal_rows
                             and os.getenv("SIGNAL_CHARTS","1") == "1"):
                         task = asyncio.create_task(send_chart(level_sent[0],symbol,direction,
-                                                              chart_rows,{"price":volume["price"], "_breakout":True},level_rows))
+                                                              signal_rows,{"price":level_signal["price"], "_breakout":True, "_context":context},level_rows))
                         _edits.add(task)
                         task.add_done_callback(_edits.discard)
                     log.info("%s: %s %s", kind, symbol, direction or level_signal.get("level_type", ""))
                     await tracker.record_signal(
                         "LEVEL_WATCH" if kind == "WATCH" else "LEVEL_EARLY" if kind == "EARLY" else "BREAKOUT",
-                        symbol, direction, volume.get("price"),
+                        symbol, direction, level_signal["price"],
                     )
+            if breakout_only:
+                return
 
             # ==========================
             # EARLY WATCH
@@ -1125,7 +1197,7 @@ async def scan() -> None:
         log.error("Cannot apply BTC-volume filter: BTCUSDT price is unavailable; skipping scan safely.")
         return
     min_quote_volume = min_volume_btc * btc_price
-    log.info("24h volume filter: >= %.0f BTC (about %.0f USDT per symbol)", min_volume_btc, min_quote_volume)
+    log.info("24h volume: breakout >= %s BTC, others > %.0f BTC", BREAKOUT_MIN_BTC,min_volume_btc)
 
     candidates = []
     for symbol in symbols:
@@ -1134,7 +1206,7 @@ async def scan() -> None:
             continue
 
         quote_volume = num(ticker.get("quoteVolume"))
-        if quote_volume <= min_quote_volume:
+        if quote_volume <= min_quote_volume and quote_volume < BREAKOUT_MIN_BTC * btc_price:
             continue
 
         base = symbol.replace("USDT", "")
@@ -1156,7 +1228,7 @@ async def scan() -> None:
     # COIN SCAN (همزمان با محدودیت)
     # ------------------------------
     await asyncio.gather(
-        *(scan_symbol(symbol, lwc_coin, market, fg, quote_volume, btc_price)
+        *(scan_symbol(symbol, lwc_coin, market, fg, quote_volume, btc_price, breakout_only=quote_volume <= min_quote_volume)
           for symbol, quote_volume, lwc_coin in candidates)
     )
 
