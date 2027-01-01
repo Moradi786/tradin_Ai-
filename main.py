@@ -27,6 +27,7 @@ from fastapi import FastAPI
 import core
 import premove
 import telemenu
+from v99_telegram import SIGNAL_CHAT, SIGNAL_THREAD, signal_destination
 import tracker
 import weakening
 import breakout
@@ -214,7 +215,7 @@ async def telegram(pair, message: str, *, reference_price=None):
     if not TELEGRAM_BOT_TOKEN:
         log.warning("TELEGRAM SKIPPED: TELEGRAM_BOT_TOKEN is empty.")
         return
-    if not TELEGRAM_CHAT_ID:
+    if not SIGNAL_CHAT:
         log.warning("TELEGRAM SKIPPED: TELEGRAM_CHAT_ID is empty.")
         return
 
@@ -222,7 +223,7 @@ async def telegram(pair, message: str, *, reference_price=None):
     result = await http_post(
         url,
         {
-            "chat_id": TELEGRAM_CHAT_ID,
+            **signal_destination(),
             "text": message,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
@@ -238,6 +239,7 @@ async def telegram(pair, message: str, *, reference_price=None):
 
 
     elif isinstance(result.get("result"), dict):
+        log.info("Telegram signal delivered: thread=%s", result["result"].get("message_thread_id"))
         return result["result"].get("message_id"), message
 
 
@@ -812,7 +814,8 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
                     log.warning("Chart context incomplete: %s",type(exc).__name__)
             png = await asyncio.to_thread(candle_chart,symbol,direction,rows,volume,higher)
             form = aiohttp.FormData()
-            form.add_field("chat_id",str(TELEGRAM_CHAT_ID))
+            for field,value in signal_destination().items():
+                form.add_field(field,str(value))
             form.add_field("reply_parameters",json.dumps({"message_id":message_id}))
             form.add_field("disable_notification","true")
             form.add_field("photo",png,filename="signal.png",content_type="image/png")
@@ -846,7 +849,7 @@ async def update_forecast(signal_id, message_id, text):
                 return
             result = await http_post(
                 f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/editMessageText",
-                {"chat_id": TELEGRAM_CHAT_ID, "message_id": message_id,
+                {"chat_id": SIGNAL_CHAT, "message_id": message_id,
                  "text": updated, "parse_mode": "HTML", "disable_web_page_preview": True})
             if result and result.get("ok"):
                 return
@@ -1477,14 +1480,14 @@ async def startup_diagnostics() -> None:
 
     log.info("Telegram bot OK: %s", me["result"].get("username"))
 
-    if not TELEGRAM_CHAT_ID:
+    if not SIGNAL_CHAT:
         log.error("TELEGRAM_CHAT_ID is missing.")
         return
 
     # اعتبارسنجی chat id
     chat = await http_get(
         f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getChat",
-        {"chat_id": TELEGRAM_CHAT_ID},
+        {"chat_id": SIGNAL_CHAT},
     )
     if not chat or not chat.get("ok"):
         log.error(
@@ -1493,7 +1496,10 @@ async def startup_diagnostics() -> None:
             else "no response",
         )
     else:
-        log.info("Telegram chat OK: %s", chat["result"].get("type"))
+        log.info("Telegram signal chat OK: type=%s forum=%s thread=%s",
+                 chat["result"].get("type"),chat["result"].get("is_forum"),SIGNAL_THREAD)
+        if SIGNAL_THREAD and not chat["result"].get("is_forum"):
+            log.error("Telegram signal destination is not a forum")
 
 
 # HEAD هم پشتیبانی می‌شود تا پینگ‌های مانیتورینگ (Render/UptimeRobot)
