@@ -362,7 +362,8 @@ from urllib.parse import urlsplit
 _market_locks = {}
 _market_next = {}
 _market_blocked = {}
-_market_hosts = ("binance", "bybit", "okx", "coingecko", "kucoin", "bitget", "cryptocompare")
+_market_hosts = ("binance", "bybit", "okx", "coingecko", "kucoin", "bitget", "cryptocompare", "gateio.ws", "mexc.com",
+                 "bingx.com", "hbdm.com", "coinex.com", "bitunix.com")
 
 _ban_restored=False
 _ban_restore_lock=asyncio.Lock()
@@ -450,7 +451,7 @@ async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
                     # ریت‌لیمیت OKX: برای مدتی درخواستی به OKX نمی‌رود.
                     if response.status == 429 and "okx.com" in url:
                         _mark_okx_blocked()
-                    if response.status in (418, 429):
+                    if response.status in (418, 429) or (response.status in (403,451) and any(n in host for n in _market_hosts)):
                         host = urlsplit(url).hostname or ""
                         try:
                             delay = float(response.headers.get("Retry-After", "300"))
@@ -461,7 +462,14 @@ async def _request_raw(method: str, url: str, retries: int = 2, **kwargs):
                     if 400 <= response.status < 500:
                         return None
                     continue
-                return await response.json()
+                payload = await response.json()
+                if isinstance(payload,dict) and any(n in host for n in _market_hosts):
+                    status_code = str(payload.get("retCode",payload.get("code","")))
+                    if status_code in {"10006","50011","429000","429","418","50040"}:
+                        _market_blocked[host] = time.monotonic()+300
+                        log.warning("Market API cooldown %s: %s",host,status_code)
+                        return None
+                return payload
         except Exception as e:
             log.warning("REQUEST %s %s failed (attempt %d): %s",
                         method, host, attempt + 1, type(e).__name__)
@@ -1261,56 +1269,166 @@ async def okx_flow(symbol: str) -> Optional[dict]:
 # ============================================================
 
 
+# Public USDT perpetual markets only. No account keys are sent to these hosts.
+_RESERVES = {
+    "BingX": ("https://open-api.bingx.com/openApi/swap", "/v2/quote/ticker", "/v3/quote/klines"),
+    "HTX": ("https://api.hbdm.com/linear-swap-ex/market", "/detail/batch_merged", "/history/kline"),
+    "CoinEx": ("https://api.coinex.com/v2/futures", "/ticker", "/kline"),
+    "Bitunix": ("https://fapi.bitunix.com/api/v1/futures/market", "/tickers", "/kline"),
+}
+_BAR_MINUTES = {"1m":1,"5m":5,"15m":15,"30m":30,"1h":60,"4h":240,"1d":1440}
+_LONG_PERIODS = dict(zip(_BAR_MINUTES, ("1min","5min","15min","30min","1hour","4hour","1day")))
+
+
+async def _reserve_get(name, candles=False, **params):
+    root, tick, bars = _RESERVES[name]
+    if name == "BingX":
+        params["timestamp"] = int(time.time()*1000)
+    payload = await _request("GET", root+(bars if candles else tick), retries=0,
+                             params=params, timeout=aiohttp.ClientTimeout(total=7))
+    if not isinstance(payload,dict):
+        return []
+    code = str(payload.get("code",0))
+    if code != "0" or payload.get("status","ok") != "ok":
+        reason = str(payload.get("msg") or payload.get("err-msg") or "").lower()
+        if code in ("429","418","100410","100413") or any(
+                word in reason for word in ("too many","rate limit","banned","frequency")):
+            _market_blocked[urlsplit(root).hostname] = time.monotonic()+300
+            log.warning("%s public API cooldown: %s",name,code)
+        return []
+    rows = payload.get("ticks" if name=="HTX" and not candles else "data")
+    return rows if isinstance(rows,list) else []
+
+
+def _bitunix_amounts(row,price):
+    # Some Bitunix responses invert the two fields. Validate units against price.
+    a,b = float(row["baseVol"]),float(row["quoteVol"])
+    if abs(b*price-a) < abs(a*price-b):
+        return b,a
+    return a,b
+
+
+async def _reserve_tickers(name):
+    import math
+    result = {}
+    for item in await _reserve_get(name):
+        try:
+            symbol = item.get("symbol") or item.get("market") or item.get("contract_code")
+            if not re.fullmatch(r"[A-Z0-9]+-?USDT",symbol):
+                continue
+            symbol = symbol.replace("-","")
+            price = float(item.get("lastPrice") or item.get("last") or item["close"])
+            if name == "Bitunix":
+                _,amount = _bitunix_amounts(item,price)
+            elif name == "HTX":
+                amount = float(item["trade_turnover"])/2  # both sides reported
+            else:
+                amount = float(item["value" if name=="CoinEx" else "quoteVolume"])
+            if not (0 < price < math.inf and 0 < amount < math.inf):
+                continue
+            opening = num(item.get("open") or item.get("openPrice"))
+            change = (price/opening-1)*100 if opening>0 else num(item.get("priceChangePercent"))
+            result[symbol] = dict(symbol=symbol,lastPrice=price,quoteVolume=amount,
+                                  priceChangePercent=change,source=name)
+        except (KeyError,ValueError,TypeError,AttributeError,OverflowError):
+            continue
+    return result
+
+
+async def _reserve_klines(name,symbol,interval,limit):
+    import math
+    if interval not in _BAR_MINUTES or not re.fullmatch(r"[A-Z0-9]+USDT",symbol):
+        return []
+    ms = _BAR_MINUTES[interval]*60000
+    pair = symbol[:-4]+"-USDT"
+    if name == "HTX":
+        args = dict(contract_code=pair,period="60min" if interval=="1h" else _LONG_PERIODS[interval],size=min(limit,2000))
+    elif name == "CoinEx":
+        args = dict(market=symbol,period=_LONG_PERIODS[interval],limit=min(limit,1000))
+    else:
+        args = dict(symbol=pair if name=="BingX" else symbol,interval=interval,
+                    limit=min(limit,200 if name=="Bitunix" else 1000))
+    bars = {}
+    for _ in range((limit+199)//200 if name=="Bitunix" else 1):
+        batch = await _reserve_get(name,True,**args)
+        if not batch:
+            break
+        for item in batch:
+            if not isinstance(item,dict):
+                return []
+            t = int(item["id"])*1000 if name=="HTX" else int(item["created_at" if name=="CoinEx" else "time"])
+            o,h,l,c = (float(item[k]) for k in ("open","high","low","close"))
+            if name=="Bitunix":
+                v,q = _bitunix_amounts(item,c)
+            elif name=="HTX":
+                v,q = float(item["amount"])/2,float(item["trade_turnover"])/2
+            else:
+                v = float(item["volume"])
+                q = float(item.get("value",item.get("quoteVolume",v*c)))
+            if not (0 < l <= min(o,c) <= max(o,c) <= h and v>=0 and q>=0
+                    and all(math.isfinite(x) for x in (o,h,l,c,v,q))):
+                return []
+            # No aggressor data: neutral ratio, zero verified trades.
+            bars[t] = [t,o,h,l,c,v,t+ms-1,q,0,0,q/2,0]
+        if len(bars)>=limit or name!="Bitunix":
+            break
+        args.update(endTime=min(bars),limit=min(200,limit-len(bars)))
+    return [bars[t] for t in sorted(bars)[-limit:]]
+
+
+_snapshot_lock = asyncio.Lock()
+_snapshot_time = 0.0
+_snapshot_data = {}
+
+
+async def _fallback_snapshot():
+    global _snapshot_time, _snapshot_data
+    async with _snapshot_lock:
+        if _snapshot_time and time.monotonic()-_snapshot_time < (30 if _snapshot_data else 5):
+            return _snapshot_data
+        sources = {"Bybit":bybit_tickers,"OKX":okx_tickers,"KuCoin":kucoin_tickers,
+                   "Bitget":bitget_tickers, **dict.fromkeys(_RESERVES)}
+        result = {}
+        for name,source in sources.items():
+            try:
+                data = await source() if source else await _reserve_tickers(name)
+                if data and num(data.get("BTCUSDT",{}).get("lastPrice"))>0:
+                    result = data
+                    log.info("Fallback market: %s (%d pairs)",name,len(data))
+                    break
+            except Exception as exc:
+                log.warning("Market snapshot %s unavailable: %s",name,type(exc).__name__)
+        _snapshot_time,_snapshot_data = time.monotonic(),result
+        return result
+
+
 async def binance_symbols() -> list:
-    # وقتی بایننس بن است: Bybit → OKX → KuCoin → Bitget.
-    if binance_blocked():
-        for source in (bybit_symbols, okx_symbols,
-                       kucoin_symbols, bitget_symbols):
-            symbols = await source()
+    if not binance_blocked():
+        data = await http_get(f"{BINANCE}/fapi/v1/exchangeInfo")
+        if isinstance(data,dict):
+            symbols = [i["symbol"] for i in data.get("symbols") or []
+                       if isinstance(i,dict) and i.get("symbol") and i.get("status")=="TRADING"
+                       and i.get("contractType")=="PERPETUAL" and i.get("quoteAsset")=="USDT"]
             if symbols:
                 return symbols
-        return []
-
-    data = await http_get(f"{BINANCE}/fapi/v1/exchangeInfo")
-    if not data:
-        return []
-    return [
-        item["symbol"]
-        for item in data.get("symbols", [])
-        if item.get("status") == "TRADING"
-        and item.get("contractType") == "PERPETUAL"
-        and item.get("quoteAsset") == "USDT"
-    ]
+    return list(await _fallback_snapshot())
 
 
 async def binance_tickers() -> dict:
-    # endpoint /ticker/24hr بدون symbol وزن بالایی دارد؛ کش می‌شود.
     now = time.time()
-    if tickers_cache["data"] and (
-        now - tickers_cache["timestamp"] < TICKERS_INTERVAL
-    ):
-        return tickers_cache["data"]
-
-    # وقتی بایننس بن است: Bybit → OKX → KuCoin → Bitget → CoinCap → CoinLore.
-    if binance_blocked():
-        result = {}
-        for source in (bybit_tickers, okx_tickers, kucoin_tickers,
-                       bitget_tickers, coincap_tickers, coinlore_tickers):
-            result = await source()
-            if result:
-                break
-        if result:
-            tickers_cache["timestamp"] = now
-            tickers_cache["data"] = result
+    if not binance_blocked():
+        if tickers_cache["data"] and now-tickers_cache["timestamp"] < TICKERS_INTERVAL:
+            return tickers_cache["data"]
+        data = await http_get(f"{BINANCE}/fapi/v1/ticker/24hr")
+        if isinstance(data,list):
+            result = {x["symbol"]:x for x in data if isinstance(x,dict) and x.get("symbol")}
+            if result.get("BTCUSDT"):
+                tickers_cache.update(timestamp=now,data=result)
+                return result
+    result = await _fallback_snapshot()
+    if result:
         return result
-
-    data = await http_get(f"{BINANCE}/fapi/v1/ticker/24hr")
-    if not data:
-        return {}
-    result = {x["symbol"]: x for x in data if x.get("symbol")}
-    tickers_cache["timestamp"] = now
-    tickers_cache["data"] = result
-    return result
+    return await coincap_tickers() or await coinlore_tickers()
 
 
 _candle_cache = {}
@@ -1322,7 +1440,7 @@ async def klines(symbol: str, interval: str, limit: int = 100) -> list:
     async with lock:
         now = time.monotonic()
         cached = _candle_cache.get(key)
-        if cached and now - cached[0] < 30:
+        if cached and now - cached[0] < 30 and _usable_bars(cached[1],interval,limit):
             return [list(row) for row in cached[1]]
         rows = await _uncached_klines(symbol, interval, limit)
         if rows:
@@ -1351,17 +1469,52 @@ async def mexc_klines(symbol: str, interval: str, limit: int = 100) -> list:
         return [[int(t)*1000,o,h,l,c,v,0,a,0,0,0,0] for t,o,h,l,c,v,a in zip(d["time"],d["open"],d["high"],d["low"],d["close"],d["vol"],d["amount"])][-limit:]
     except (KeyError,ValueError,TypeError): return []
 
+def _usable_bars(data,interval,limit):
+    if not isinstance(data,list) or not data:
+        return False
+    if interval not in _BAR_MINUTES:
+        return True
+    ms = _BAR_MINUTES[interval]*60000
+    now = int(time.time()*1000)
+    expected = now//ms*ms
+    try:
+        # The scanner uses [-2] as the closed candle, so [-1] must be current.
+        bars = data[-limit:]
+        return (int(bars[-1][0])==expected and
+                all(len(r)>=11 and int(r[0])==expected-i*ms and
+                    0<float(r[3])<=min(float(r[1]),float(r[4]))<=max(float(r[1]),float(r[4]))<=float(r[2])<float("inf")
+                    and 0<=float(r[5])<float("inf") for i,r in enumerate(reversed(bars))))
+    except (ValueError,TypeError,IndexError,KeyError,OverflowError):
+        return False
+
+
 async def _uncached_klines(symbol: str, interval: str, limit: int = 100) -> list:
-    if not binance_blocked():
-        data=await http_get(f"{BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":interval,"limit":limit})
-        if isinstance(data,list) and data: return data
-    for source in (bybit_klines,okx_klines,kucoin_klines,bitget_klines,gate_klines,mexc_klines,cryptocompare_klines):
-        try:
-            data=await source(symbol,interval,limit)
-            if isinstance(data,list) and len(data)>=min(limit,20): return data
-        except Exception:
+    async def primary(symbol,interval,limit):
+        return await http_get(f"{BINANCE}/fapi/v1/klines",{"symbol":symbol,"interval":interval,"limit":limit})
+
+    sources = {"Binance":primary,"Bybit":bybit_klines,"OKX":okx_klines,
+               "KuCoin":kucoin_klines,"Bitget":bitget_klines,"Gate":gate_klines,
+               "MEXC":mexc_klines,**dict.fromkeys(_RESERVES),"CryptoCompare":cryptocompare_klines}
+    best = []
+    for name,source in sources.items():
+        if name=="Binance" and binance_blocked():
             continue
-    return []
+        try:
+            if source:
+                data = await source(symbol,interval,limit)
+            else:
+                data = await _reserve_klines(name,symbol,interval,limit)
+            if not _usable_bars(data,interval,limit):
+                continue
+            if len(data)>=limit:
+                if not source:
+                    log.info("Reserve candles: %s %s %s",name,symbol,interval)
+                return data[-limit:]
+            if len(data)>len(best):
+                best=data
+        except Exception as exc:
+            log.debug("Candle source %s unavailable: %s",name,type(exc).__name__)
+    return best if len(best)>=min(limit,20) else []
 
 # ============================================================
 # RSI
