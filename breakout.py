@@ -17,8 +17,23 @@ def _num(value, default=0.0):
         return default
 
 
+def detect_breakout(price, support, resistance, vol_ratio, buy_ratio, close):
+    """One strategy for either side of the 4h range, using a closed 15m bar."""
+    if not (price > 0 and resistance >= support > 0 and vol_ratio >= BREAKOUT_VOLUME_RATIO):
+        return None
+    if price > resistance:
+        direction = "LONG"
+    elif price < support:
+        direction = "SHORT"
+    else:
+        return None
+    return {"kind": "BREAKOUT", "direction": direction, "support": support,
+            "resistance": resistance, "price": price, "close": close,
+            "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
+
+
 async def analyze(symbol, volume, flow=None, *, rows=None):
-    """Use 4h support/resistance for early directional signals; breakout is secondary."""
+    """Check the unified breakout strategy, then independent proximity alerts."""
     from core import klines, flow_direction
 
     if rows is None:
@@ -41,6 +56,10 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
     if not support or not resistance or price <= 0:
         return None
 
+    confirmed = detect_breakout(price_15m, support, resistance, vol_ratio, buy_ratio, close)
+    if confirmed:
+        return confirmed
+
     support_distance = abs(price - support) / support * 100
     resistance_distance = abs(resistance - price) / resistance * 100
 
@@ -60,16 +79,6 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
                     "distance_pct": resistance_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
 
-    # The latest closed 15m price and volume determine the breakout.
-    if price_15m > 0 and vol_ratio >= BREAKOUT_VOLUME_RATIO and price > resistance:
-        return {"kind": "BREAKOUT", "direction": "LONG", "support": support,
-                "resistance": resistance, "price": price, "close": close,
-                "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
-    if price_15m > 0 and vol_ratio >= BREAKOUT_VOLUME_RATIO and price < support:
-        return {"kind": "BREAKOUT", "direction": "SHORT", "support": support,
-                "resistance": resistance, "price": price, "close": close,
-                "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
-    # Neutral watch is a fallback; directional alerts retain priority.
     if vol_ratio >= LEVEL_WATCH_VOLUME_RATIO:
         nearby = []
         if price >= support and support_distance <= LEVEL_NEAR_PCT:
@@ -133,7 +142,7 @@ def breakout_message(symbol, signal, volume, flow=None, oi=None, btc_line=""):
     level = "مقاومت" if direction == "LONG" else "حمایت"
     broken_level = signal["resistance"] if direction == "LONG" else signal["support"]
     return f"""
-<b>{emoji} BREAKOUT {direction}</b>
+<b>{emoji} BREAKOUT {direction} · شکست {level}</b>
 🪙 <b>#{symbol}</b>
 🧱 سطح شکسته‌شده ({level}): <code>{broken_level:.8g}</code>
 🕯️ تایم‌فریم سطح 4h · قیمت و حجم 15m
