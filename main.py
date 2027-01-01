@@ -443,12 +443,24 @@ def body_levels(closed, *, anchors=False):
     return pivot([-a for a,b in bodies]), pivot([b for a,b in bodies])
 
 
+def proximity_context(signal, rows):
+    # These are the levels printed by WATCH/EARLY, not breakout pivots.
+    level = "SUPPORT" if signal["level_type"] == "SUPPORT" else "RESISTANCE"
+    title = ("NEAR " if signal["kind"] == "WATCH" else "EARLY " + signal["direction"] + " / ") + level
+    start = int(rows[0][0])
+    return {"tf":"15m", "title":title,
+            "guides":{"Support":[(float(signal["support"]),start)],
+                      "Resistance":[(float(signal["resistance"]),start)]}}
+
+
 def breakout_chart(symbol, direction, rows, bars, higher):
     import datetime as dt
     import io
     from PIL import Image, ImageDraw, ImageFont
     sources = higher["guides"]
     styles = [("4H", "#21ba9d", 0), ("1H", "#b89aef", 22), ("15m", "#74b9ec", 9)]
+    if "title" in higher:
+        styles = [("Support","#21ba9d",0),("Resistance","#fa777b",0)]
     lines = []
     for tf, color, dash in styles:
         for pivot in sources[tf]:
@@ -466,10 +478,10 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     last = bars[-1][3]
     change = last/bars[-2][3]-1
     text(24,44,symbol,"#eeeeee",34)
-    text(930,44,direction+" BREAKOUT   /   "+higher["tf"],muted,24,"rm")
+    text(930,44,higher.get("title",direction+" BREAKOUT")+"   /   "+higher["tf"],muted,24,"rm")
     text(24,93,f"{last-bars[-2][3]:+.7g}  ({change:+.2%})",cyan if change>=0 else "#ec8585",28)
     for i,(tf,color,dash) in enumerate(styles):
-        x = 440+i*166
+        x = 440+i*(235 if "title" in higher else 166)
         if any(sources.get(tf, ())):
             for j in range(0,60,dash or 60):
                 d.line((x+j,93,x+j+(dash//2 if dash else 60),93),color,3)
@@ -824,6 +836,8 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
                 async with session.post(url,data=form) as resp:
                     if not (await resp.json()).get("ok"):
                         log.warning("Chart rejected for %s: HTTP %s",symbol,resp.status)
+                    else:
+                        log.info("Chart delivered: %s thread=%s",symbol,SIGNAL_THREAD)
     except Exception as exc:
         log.warning("Chart skipped for %s: %s",symbol,type(exc).__name__)
 
@@ -1009,7 +1023,10 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}")
                 if can_send_cooldown(key, cooldown):
                     level_sent = await telegram(symbol, message, reference_price=level_signal["price"] if kind == "BREAKOUT" else None)
-                    if (kind == "BREAKOUT" and level_sent and level_sent[0] and signal_rows
+                    if kind in ("WATCH","EARLY") and chart_rows:
+                        signal_rows = chart_rows
+                        context = proximity_context(level_signal, signal_rows)
+                    if (level_sent and level_sent[0] and (kind == "BREAKOUT" or chart_rows) and signal_rows
                             and os.getenv("SIGNAL_CHARTS","1") == "1"):
                         task = asyncio.create_task(send_chart(level_sent[0],symbol,direction,
                                                               signal_rows,{"price":level_signal["price"], "_breakout":True, "_context":context},level_rows))
