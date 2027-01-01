@@ -452,7 +452,7 @@ def candle_chart(symbol, direction, rows, volume, higher=None):
                 all(map(math.isfinite, (o,h,l,c,v)))):
             raise ValueError("Invalid candle")
     up,down,blue,muted = "#39dfba","#ff7186","#8abaff","#a3b6ce"
-    levels = [(name,float(volume[key]),color) for name,key,color in
+    levels = [] if volume.get("_breakout") else [(name,float(volume[key]),color) for name,key,color in
               [("ENTRY","price",blue),("TP","take_profit",up),("SL","stop_loss",down)]
               if volume.get(key) is not None]
     prices = [p for _,p,_ in levels]
@@ -509,8 +509,8 @@ def candle_chart(symbol, direction, rows, volume, higher=None):
         if all(abs(tick-c)>30 for c in centers):
             label(840,tick,f"{price:.8g}",muted,20,"lm")
     entry = float(volume["price"])
-    tp = float(volume.get("take_profit") or 0)
-    sl = float(volume.get("stop_loss") or 0)
+    tp = 0 if volume.get("_breakout") else float(volume.get("take_profit") or 0)
+    sl = 0 if volume.get("_breakout") else float(volume.get("stop_loss") or 0)
     position = (direction == "LONG" and 0 < sl < entry < tp or
                 direction == "SHORT" and 0 < tp < entry < sl)
     if position:
@@ -774,11 +774,11 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     cooldown = breakout.BREAKOUT_COOLDOWN
                     message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
                 if can_send_cooldown(key, cooldown):
-                    level_sent = await telegram(symbol, message)
+                    level_sent = await telegram(symbol, message, reference_price=volume.get("price") if kind == "BREAKOUT" else None)
                     if (kind == "BREAKOUT" and level_sent and level_sent[0] and chart_rows
                             and os.getenv("SIGNAL_CHARTS","1") == "1"):
                         task = asyncio.create_task(send_chart(level_sent[0],symbol,direction,
-                                                              chart_rows,dict(volume,_breakout=True),level_rows))
+                                                              chart_rows,{"price":volume["price"], "_breakout":True},level_rows))
                         _edits.add(task)
                         task.add_done_callback(_edits.discard)
                     log.info("%s: %s %s", kind, symbol, direction or level_signal.get("level_type", ""))
