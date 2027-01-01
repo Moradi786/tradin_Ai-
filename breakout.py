@@ -6,7 +6,6 @@ LEVEL_NEAR_PCT = max(0.1, float(os.getenv("LEVEL_NEAR_PCT", "0.8")))
 LEVEL_WATCH_VOLUME_RATIO = max(1.0, float(os.getenv("LEVEL_WATCH_VOLUME_RATIO", "1.2")))
 LEVEL_WATCH_COOLDOWN = max(60, int(os.getenv("LEVEL_WATCH_COOLDOWN", "1800")))
 BREAKOUT_VOLUME_RATIO = max(1.0, float(os.getenv("BREAKOUT_VOLUME_RATIO", "1.5")))
-BREAKOUT_BUFFER_PCT = max(0.0, float(os.getenv("BREAKOUT_BUFFER_PCT", "0.05")))
 BREAKOUT_COOLDOWN = max(60, int(os.getenv("BREAKOUT_COOLDOWN", "1800")))
 SEP = "━━━━━━━━━━━━━━━"
 
@@ -20,7 +19,7 @@ def _num(value, default=0.0):
 
 async def analyze(symbol, volume, flow=None, *, rows=None):
     """Use 4h support/resistance for early directional signals; breakout is secondary."""
-    from core import klines, flow_direction, atr_from_rows
+    from core import klines, flow_direction
 
     if rows is None:
         rows = await klines(symbol, "4h", LEVEL_LOOKBACK + 5)
@@ -35,10 +34,11 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
     resistance = max(_num(row[2]) for row in prior)
     support = min(_num(row[3]) for row in prior)
     close = _num(last_closed[4])
-    price = _num((volume or {}).get("price")) or close
+    price_15m = _num((volume or {}).get("price"))
+    price = price_15m or close
     vol_ratio = _num((volume or {}).get("volume_ratio"))
     buy_ratio = _num((volume or {}).get("buy_ratio"), 0.5)
-    if not support or not resistance or not price or not close:
+    if not support or not resistance or price <= 0:
         return None
 
     support_distance = abs(price - support) / support * 100
@@ -60,14 +60,12 @@ async def analyze(symbol, volume, flow=None, *, rows=None):
                     "distance_pct": resistance_distance, "volume_ratio": vol_ratio,
                     "buy_ratio": buy_ratio, "close": close}
 
-    # Optional later confirmation remains available if price moves beyond a level.
-    atr = atr_from_rows(prior)
-    buffer = max(BREAKOUT_BUFFER_PCT / 100.0, 0.1 * (atr or 0) / close)
-    if close > resistance * (1 + buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio >= 0.55 and price > resistance:
+    # The latest closed 15m price and volume determine the breakout.
+    if price_15m > 0 and vol_ratio >= BREAKOUT_VOLUME_RATIO and price > resistance:
         return {"kind": "BREAKOUT", "direction": "LONG", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
-    if close < support * (1 - buffer) and vol_ratio >= BREAKOUT_VOLUME_RATIO and buy_ratio <= 0.45 and price < support:
+    if price_15m > 0 and vol_ratio >= BREAKOUT_VOLUME_RATIO and price < support:
         return {"kind": "BREAKOUT", "direction": "SHORT", "support": support,
                 "resistance": resistance, "price": price, "close": close,
                 "volume_ratio": vol_ratio, "buy_ratio": buy_ratio}
@@ -139,11 +137,11 @@ def breakout_message(symbol, signal, volume, flow=None, oi=None, btc_line=""):
 🪙 <b>#{symbol}</b>
 💵 قیمت فعلی: <code>{signal['price']:.8g}</code>
 🧱 سطح شکسته‌شده ({level}): <code>{broken_level:.8g}</code>
-🕯️ بسته‌شدن کندل 4h: <code>{signal['close']:.8g}</code>
+🕯️ تایم‌فریم سطح 4h · قیمت و حجم 15m
 {btc_line}
 📈 حجم نسبت به میانگین: <b>{signal['volume_ratio']:.2f}x</b>
 🛒 نسبت خرید: <b>{signal['buy_ratio'] * 100:.1f}%</b>
 {SEP}
-کندل ۴ ساعته بیرون سطح بسته شده است.
+کندل ۱۵ دقیقه‌ای بیرون سطح بسته شده است.
 ⚠️ شکست کاذب ممکن است.
 """
