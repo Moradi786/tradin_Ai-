@@ -653,6 +653,123 @@ def refine_levels(frames):
     return levels,guides
 
 
+_s3_cache = {}
+
+
+def s3_zones(daily, end):
+    import datetime as dt
+    day = 86400000
+    data = [(int(r[0]), float(r[1]), float(r[4])) for r in daily if int(r[0])+day <= end]
+    if len(data)<60 or [x[0] for x in data] != list(range(end-len(data)*day,end,day)):
+        return []
+    def aggregate(month):
+        buckets = {}
+        for ts,o,c in data:
+            date = dt.datetime.fromtimestamp(ts/1000,dt.timezone.utc).date()
+            key = date.replace(day=1) if month else date-dt.timedelta(days=date.weekday())
+            buckets.setdefault(key,[]).append((o,c))
+        import calendar
+        return [(v[0][0],v[-1][1]) for k,v in buckets.items()
+                if len(v)==(calendar.monthrange(k.year,k.month)[1] if month else 7)]
+    zones = []
+    for name,bars in [('1M',aggregate(True)),('1W',aggregate(False)),('1D',[(o,c) for _,o,c in data[-290:]])]:
+        pivots = []
+        for i in range(1,len(bars)-1):
+            for edge,side in ((max,1),(min,-1)):
+                p = edge(bars[i])
+                if side*p >= side*edge(bars[i-1]) and side*p > side*edge(bars[i+1]):
+                    reaction = side*(p-bars[i+1][1])/p
+                    if reaction >= .01:
+                        pivots.append((i,p,reaction))
+        refined = []
+        for level,source in zones:
+            near = [(i,r,p) for i,p,r in pivots if abs(p/level-1)<=.012]
+            refined.append((max(near)[2] if near else level,source))
+        zones = refined
+        for i,p,_ in reversed(pivots):
+            if any(j<=i-3 and abs(q/p-1)<=.01 for j,q,_ in pivots):
+                if not any(abs(q/p-1)<=.012 for q,_ in zones):
+                    zones.append((p,name))
+    return zones
+
+
+def s3_trigger(zones, four, hourly, price):
+    if len(four)<7 or len(hourly)<8:
+        return
+    h = [tuple(map(float,r[1:6])) for r in hourly[-8:]]
+    o,high,low,c,v = h[-1]
+    side = 1 if c>o else -1
+    if v<=0 or (c-o)*side<=0:
+        return
+    # Compare volume per candle in the two most recent opposing legs.
+    legs = []
+    for a,_,_,b,vol in reversed(h):
+        sign = 1 if b>a else -1
+        if not legs or legs[-1][0]!=sign:
+            legs.append((sign,[]))
+        legs[-1][1].append(vol)
+    if len(legs)<2:
+        return
+    x,y = legs[0][1],legs[1][1]
+    if sum(y)<=0 or sum(x)/len(x)<=sum(y)/len(y):
+        return
+    closes = [float(r[4]) for r in four[-7:]]
+    for p,source in zones:
+        if min(side*(c-p),side*(price-p))<=0 or abs(price/p-1)>.025:
+            continue
+        if side*(closes[-1]-p)<=0:
+            continue
+        wick = low if side==1 else high
+        if side*(wick-p)>.002*p:
+            continue
+        if side*(wick-p)<0 and side*(h[-3][3]-p)>0:
+            pattern = 'RECLAIM'
+        elif (side*(h[-2][3]-p)>0 and any(side*(a-p)<0 for a in closes[:-1])
+              and abs(wick/p-1)<=.003):
+            pattern = 'RETEST'
+        else:
+            continue
+        return pattern,('LONG' if side==1 else 'SHORT'),p,source
+
+
+async def s3_reaction(symbol,frames,rows,cutoff,ratio):
+    # Evaluate once on the final 15m bar of each UTC hour.
+    if cutoff%3600000:
+        return
+    end = (cutoff-3600000)//86400000*86400000
+    cached = _s3_cache.get(symbol)
+    if not cached or cached[0]!=end:
+        daily = await klines(symbol,'1d',730)
+        if not daily:
+            return
+        cached = (end,s3_zones(daily,end))
+        _s3_cache[symbol] = cached
+    zones = cached[1]
+    if not zones:
+        return
+    hourly = frames['1H'][-7:]
+    if [int(r[0]) for r in hourly]!=list(range(cutoff-8*3600000,cutoff-3600000,3600000)):
+        return
+    last = rows[-4:]
+    price = float(last[-1][4])
+    hourly = hourly + [[last[0][0],last[0][1],max(float(r[2]) for r in last),
+                        min(float(r[3]) for r in last),price,sum(float(r[5]) for r in last)]]
+    hit = s3_trigger(zones,frames['4H'],hourly,price)
+    if not hit:
+        return
+    pattern,direction,p,source = hit
+    key = 'Support' if direction=='LONG' else 'Resistance'
+    guides = {'Support':[], 'Resistance':[]}
+    guides[key] = [(p,int(rows[0][0]))]
+    other = 'Resistance' if key=='Support' else 'Support'
+    opposite = [q for q,_ in zones if (q>price if direction=='LONG' else q<price)]
+    if opposite:
+        guides[other] = [(min(opposite,key=lambda q:abs(q-price)),int(rows[0][0]))]
+    signal = dict(kind='BREAKOUT',direction=direction,price=price,level=p,
+                  timeframe='1h',pattern=pattern,source=source,volume_ratio=ratio)
+    return signal,rows,dict(guides=guides,tf='15m',title=f'S3 / {pattern} / {source} / {direction}')
+
+
 async def confirmed_breakout(symbol, quarter_rows, turnover):
     import time
     if turnover < BREAKOUT_MIN_BTC:
@@ -678,9 +795,14 @@ async def confirmed_breakout(symbol, quarter_rows, turnover):
         frames[label] = data
     if len(frames)!=3:
         return None
+    async def reaction():
+        try:
+            return await s3_reaction(symbol,frames,rows,cutoff,ratio)
+        except Exception as exc:
+            log.warning("S3 reaction skipped %s: %s",symbol,type(exc).__name__)
     (low,high),guides = refine_levels(frames)
     if not low or not high or low[0]>=high[0]:
-        return None
+        return await reaction()
     bar = rows[-1]
     previous = float(rows[-2][4])
     price = float(bar[4])
@@ -689,7 +811,7 @@ async def confirmed_breakout(symbol, quarter_rows, turnover):
     if signal and (previous <= high[0] if signal["direction"]=="LONG" else previous >= low[0]):
         signal["timeframe"] = tf
         return signal, rows, {"guides":guides,"tf":tf}
-    return None
+    return await reaction()
 
 
 def candle_chart(symbol, direction, rows, volume, higher=None):
@@ -1048,9 +1170,16 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                 else:
                     key = f"BREAKOUT:{direction}:{symbol}"
                     cooldown = breakout.BREAKOUT_COOLDOWN
-                    message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
-                    tf = level_signal["timeframe"]
-                    message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}")
+                    if level_signal.get("pattern") in ("RETEST","RECLAIM"):
+                        label = "پول‌بک به سطح شکسته" if level_signal["pattern"]=="RETEST" else "شکست کاذب و برگشت"
+                        message = (f"📊 استراتژی ۳ · {label} · {direction}\n#{symbol}\n"
+                                   f"سطح {level_signal['source']} · {level_signal['level']:.8g}\n"
+                                   f"قیمت بسته‌شدن · {level_signal['price']:.8g}\n"
+                                   f"ساختار 4H · تأیید 1H · حجم 15m ×{level_signal['volume_ratio']:.2f}")
+                    else:
+                        message = breakout.breakout_message(symbol, level_signal, volume, flow_coin, oi, btc_text(btc))
+                        tf = level_signal["timeframe"]
+                        message = message.replace("تایم‌فریم سطح 4h · قیمت و حجم 15m",f"سطح 4h → 1h → 15m · تأیید {tf}")
                 if can_send_cooldown(key, cooldown):
                     level_sent = await telegram(symbol, message, reference_price=level_signal["price"] if kind == "BREAKOUT" else None)
                     if kind in ("WATCH","EARLY") and chart_rows:
