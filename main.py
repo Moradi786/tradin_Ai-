@@ -474,9 +474,19 @@ def breakout_chart(symbol, direction, rows, bars, higher):
             text(x+74,93,tf,color,22)
     def y(p):
         return round(884-670*(p-lo)/span)
+    # Keep crowded axis labels ordered and connect displaced labels to exact levels.
+    labels = sorted([(last, cyan)] + [(p,c) for p,_,c,_ in lines],
+                    key=lambda item: -item[0])
+    centers = []
+    for p,_ in labels:
+        centers.append(max(y(p), centers[-1]+52 if centers else 165))
+    ceiling = 940
+    for i in reversed(range(len(centers))):
+        centers[i] = min(centers[i], ceiling)
+        ceiling = centers[i]-52
     for i in range(9):
         price = hi+span*(.1-i*.15)
-        if abs(y(price)-y(last))>36:
+        if all(abs(y(price)-center)>40 for center in centers):
             text(804,y(price),f"{price:.8g}",muted,22)
     step = 665/len(bars)
     w = max(2,round(step*.34))
@@ -491,12 +501,16 @@ def breakout_chart(symbol, direction, rows, bars, higher):
     times = [int(r[0]) for r in rows[-len(bars):]]
     for p,stamp,color,dash in lines:
         x = next((x for x,t in zip(xs,times) if t>=stamp),xs[-1])
-        for a in range(x,790,dash or 800):
-            d.line((a,y(p),min(790,a+(dash//2 if dash else 800)),y(p)),color,2 if dash else 4)
-    for x in range(0,790,10):
+        for a in range(x,746,dash or 800):
+            d.line((a,y(p),min(746,a+(dash//2 if dash else 800)),y(p)),color,2 if dash else 4)
+    for x in range(0,746,10):
         d.line((x,y(last),x+3,y(last)),cyan,2)
-    d.rounded_rectangle((794,y(last)-24,954,y(last)+24),8,fill=cyan)
-    text(874,y(last),f"{last:.8g}","#081317",22,"mm")
+    for (p,color),center in zip(labels,centers):
+        d.line((746,y(p),794,center),color,2)
+        d.rounded_rectangle((794,center-22,954,center+22),7,fill=color)
+        value = f"{p:.8g}"
+        size = 22 if fonts[22].getlength(value)<=150 else 20
+        text(874,center,value,"#081317",size,"mm")
     text(18,992,"VOLUME",muted,20)
     text(930,1196,f"{bars[-1][4]:,.4g}",muted,22,"rm")
     for i,anchor in [(0,"lm"),(len(times)//2,"mm"),(len(times)-1,"rm")]:
