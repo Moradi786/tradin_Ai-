@@ -419,11 +419,12 @@ _edits = set()
 _chart_gate = asyncio.Semaphore(1)
 
 
-def body_levels(closed):
+def body_levels(closed, *, anchors=False):
     """Last confirmed two-sided pivots on the open/close envelope, oldest first."""
     import math
+    closed = closed[-290:] if anchors else closed[-20:]
     try:
-        bodies = [sorted((float(r[1]), float(r[4]))) for r in closed[-20:]]
+        bodies = [sorted((float(r[1]), float(r[4]))) for r in closed]
     except (ValueError, TypeError, IndexError, KeyError):
         return None, None
     if len(bodies)<5 or not all(0<a<=b and math.isfinite(b) for a,b in bodies):
@@ -434,10 +435,99 @@ def body_levels(closed):
             p = values[i]
             if (p >= max(values[i-2:i]) and p >= max(values[i+1:i+3])
                     and p > min(values[i-2:i]) and p > min(values[i+1:i+3])):
-                return abs(p)
+                return (abs(p), int(closed[i][0])) if anchors else abs(p)
         return None
 
     return pivot([-a for a,b in bodies]), pivot([b for a,b in bodies])
+
+
+def breakout_chart(symbol, direction, rows, bars, higher):
+    import datetime as dt
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    sources = {**(higher or {}), "15m": rows}
+    styles = [("4H", "#21ba9d", 0), ("1H", "#b89aef", 22), ("15m", "#74b9ec", 9)]
+    lines = []
+    for tf, color, dash in styles:
+        for pivot in body_levels(sources.get(tf, []), anchors=True):
+            if pivot:
+                lines.append((*pivot, color, dash))
+    lo = min([b[2] for b in bars]+[p for p,*_ in lines])
+    hi = max([b[1] for b in bars]+[p for p,*_ in lines])
+    span = max(hi-lo,hi*1e-6)
+    img = Image.new("RGB",(960,1300),"#101010")
+    d = ImageDraw.Draw(img)
+    fonts = {n:ImageFont.load_default(size=n) for n in (20,22,24,28,34)}
+    def text(x,t,s,c,size=24,anchor="lm"):
+        d.text((x,t),s,fill=c,font=fonts[size],anchor=anchor)
+    cyan, gray, muted = "#06bfd4","#787878","#b3b3b3"
+    last = bars[-1][3]
+    change = last/bars[-2][3]-1
+    text(24,44,symbol,"#eeeeee",34)
+    text(930,44,direction+" BREAKOUT   /   15m",muted,24,"rm")
+    text(24,93,f"{last-bars[-2][3]:+.7g}  ({change:+.2%})",cyan if change>=0 else "#ec8585",28)
+    for i,(tf,color,dash) in enumerate(styles):
+        x = 440+i*166
+        if sources.get(tf):
+            for j in range(0,60,dash or 60):
+                d.line((x+j,93,x+j+(dash//2 if dash else 60),93),color,3)
+            text(x+74,93,tf,color,22)
+    def y(p):
+        return round(884-670*(p-lo)/span)
+    for i in range(9):
+        price = hi+span*(.1-i*.15)
+        if abs(y(price)-y(last))>36:
+            text(804,y(price),f"{price:.8g}",muted,22)
+    step = 665/len(bars)
+    w = max(2,round(step*.34))
+    xs = [round(14+step*(i+.5)) for i in range(len(bars))]
+    peak = max(b[4] for b in bars) or 1
+    for x,(o,h,l,c,v) in zip(xs,bars):
+        color = cyan if c>=o else gray
+        d.line((x,y(h),x,y(l)),color,2)
+        top,bottom = sorted((y(o),y(c)))
+        d.rectangle((x-w,top,x+w,max(top+1,bottom)),color)
+        d.rectangle((x-w,1215-round(192*v/peak),x+w,1215),"#19665f" if c>=o else "#8c3939")
+    times = [int(r[0]) for r in rows[-len(bars):]]
+    for p,stamp,color,dash in lines:
+        x = next((x for x,t in zip(xs,times) if t>=stamp),xs[-1])
+        for a in range(x,790,dash or 800):
+            d.line((a,y(p),min(790,a+(dash//2 if dash else 800)),y(p)),color,2 if dash else 4)
+    for x in range(0,790,10):
+        d.line((x,y(last),x+3,y(last)),cyan,2)
+    d.rounded_rectangle((794,y(last)-24,954,y(last)+24),8,fill=cyan)
+    text(874,y(last),f"{last:.8g}","#081317",22,"mm")
+    text(18,992,"VOLUME",muted,20)
+    text(930,1196,f"{bars[-1][4]:,.4g}",muted,22,"rm")
+    for i,anchor in [(0,"lm"),(len(times)//2,"mm"),(len(times)-1,"rm")]:
+        stamp = dt.datetime.fromtimestamp(times[i]/1000,dt.timezone.utc)
+        text(xs[i],1257,stamp.strftime("%H:%M"),muted,22,anchor)
+    text(930,1257,"UTC",muted,22,"rm")
+    buf = io.BytesIO()
+    img.save(buf,format="PNG")
+    return buf.getvalue()
+
+
+async def breakout_history(symbol, rows, four):
+    cutoff = int(rows[-1][0])+900000
+    async def history(tf,period,fallback):
+        try:
+            data = await asyncio.wait_for(klines(symbol,tf,295),timeout=10)
+            valid = [r for r in data if int(r[0])+period<=cutoff][-290:]
+            if not valid or int(valid[-1][0])+period != cutoff//period*period:
+                raise ValueError("stale history")
+            if tf=="15m" and float(valid[-1][4]) != float(rows[-1][4]):
+                raise ValueError("close mismatch")
+            if len(valid)<290:
+                log.warning("Short history %s %s: %s",symbol,tf,len(valid))
+            return valid
+        except Exception as exc:
+            log.warning("Chart fallback %s %s: %s",symbol,tf,type(exc).__name__)
+            return [r for r in fallback if int(r[0])+period<=cutoff][-290:]
+    four_h,one_h,quarter = await asyncio.gather(
+        history("4h",14400000,four or []),history("1h",3600000,[]),
+        history("15m",900000,rows))
+    return quarter, {"4H":four_h,"1H":one_h}
 
 
 def candle_chart(symbol, direction, rows, volume, higher=None):
@@ -451,6 +541,8 @@ def candle_chart(symbol, direction, rows, volume, higher=None):
         if not (0 < l <= min(o,c) <= max(o,c) <= h and v >= 0 and
                 all(map(math.isfinite, (o,h,l,c,v)))):
             raise ValueError("Invalid candle")
+    if volume.get("_breakout"):
+        return breakout_chart(symbol,direction,rows,bars,higher)
     up,down,blue,muted = "#39dfba","#ff7186","#8abaff","#a3b6ce"
     levels = [] if volume.get("_breakout") else [(name,float(volume[key]),color) for name,key,color in
               [("ENTRY","price",blue),("TP","take_profit",up),("SL","stop_loss",down)]
@@ -582,16 +674,19 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
         import json
         async with _chart_gate:
             higher = {}
-            try:
-                cutoff = int(rows[-1][0])+900000
-                def closed(data, period):
-                    return [r for r in data if int(r[0])+period <= cutoff]
-                higher["4H"] = closed(four or [],14400000)
-                hourly = await asyncio.wait_for(
-                    klines(symbol,"1h",core.TREND_EMA_PERIOD+60),timeout=6)
-                higher["1H"] = closed(hourly or [],3600000)
-            except Exception as exc:
-                log.warning("Chart context incomplete: %s",type(exc).__name__)
+            if volume.get("_breakout"):
+                rows,higher = await breakout_history(symbol,rows,four)
+            else:
+                try:
+                    cutoff = int(rows[-1][0])+900000
+                    def closed(data, period):
+                        return [r for r in data if int(r[0])+period <= cutoff]
+                    higher["4H"] = closed(four or [],14400000)
+                    hourly = await asyncio.wait_for(
+                        klines(symbol,"1h",core.TREND_EMA_PERIOD+60),timeout=6)
+                    higher["1H"] = closed(hourly or [],3600000)
+                except Exception as exc:
+                    log.warning("Chart context incomplete: %s",type(exc).__name__)
             png = await asyncio.to_thread(candle_chart,symbol,direction,rows,volume,higher)
             form = aiohttp.FormData()
             form.add_field("chat_id",str(TELEGRAM_CHAT_ID))
