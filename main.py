@@ -507,10 +507,13 @@ def breakout_chart(symbol, direction, rows, bars, higher):
         d.line((x,y(last),x+3,y(last)),cyan,2)
     for (p,color),center in zip(labels,centers):
         d.line((746,y(p),794,center),color,2)
-        d.rounded_rectangle((794,center-22,954,center+22),7,fill=color)
         value = f"{p:.8g}"
         size = 22 if fonts[22].getlength(value)<=150 else 20
-        text(874,center,value,"#081317",size,"mm")
+        if color == cyan:
+            d.rounded_rectangle((794,center-22,954,center+22),7,fill=cyan)
+            text(874,center,value,"#081317",size,"mm")
+        else:
+            text(804,center,value,muted,size)
     text(18,992,"VOLUME",muted,20)
     text(930,1196,f"{bars[-1][4]:,.4g}",muted,22,"rm")
     for i,anchor in [(0,"lm"),(len(times)//2,"mm"),(len(times)-1,"rm")]:
