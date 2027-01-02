@@ -1202,7 +1202,7 @@ async def scan_symbol(symbol: str, lwc_coin: Optional[dict],
                     log.info("%s: %s %s", kind, symbol, direction or level_signal.get("level_type", ""))
                     await tracker.record_signal(
                         "LEVEL_WATCH" if kind == "WATCH" else "LEVEL_EARLY" if kind == "EARLY" else "BREAKOUT",
-                        symbol, direction, level_signal["price"],
+                        symbol, ({"SUPPORT":"LONG","RESISTANCE":"SHORT"}.get(level_signal.get("level_type"),"") if kind=="WATCH" else direction), level_signal["price"],
                     )
             if breakout_only:
                 return

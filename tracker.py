@@ -236,7 +236,10 @@ def _evaluate(kind: str, direction: str, move_pct: float) -> str:
             return _evaluate(direction, direction, move_pct)
         return "FLAT"
     if kind == "LEVEL_WATCH":
-        return "WIN" if abs(move_pct) >= TRACKER_EARLY_WIN_MOVE else "FLAT"
+        if direction not in ("LONG","SHORT"):
+            return "FLAT"
+        signed = move_pct if direction=="LONG" else -move_pct
+        return "WIN" if signed>=TRACKER_EARLY_WIN_MOVE else "LOSS" if signed<=-TRACKER_EARLY_WIN_MOVE else "FLAT"
     if kind == "EARLY":
         # هشدار زودهنگام موفق است اگر حرکت بزرگ آمد (هر جهت).
         return "WIN" if abs(move_pct) >= TRACKER_EARLY_WIN_MOVE else "FLAT"
@@ -275,55 +278,112 @@ async def _current_price(symbol: str) -> Optional[float]:
     return None
 
 
-async def check_pending() -> None:
-    """ارزیابی سیگنال‌های معلق (۱ ساعته و ۴ ساعته)."""
+# Match old empty directions only against unique WATCH delivery events (UTC).
+_watch_events = [[1798802510.632,"NEARUSDT","RESISTANCE"],[1798812530.379,"ADAUSDT","RESISTANCE"],[1798824025.577,"NEARUSDT","RESISTANCE"],[1798839440.902,"BTCUSDT","SUPPORT"],[1798839623.571,"ANTUSDT","SUPPORT"],[1798840166.988,"XRPUSDT","SUPPORT"],[1798841603.477,"BTCUSDT","SUPPORT"],[1798841661.166,"BNBUSDT","SUPPORT"],[1798841771.585,"INJUSDT","SUPPORT"],[1798845502.611,"SOLUSDT","SUPPORT"],[1798850064.705,"ETHUSDT","SUPPORT"],[1798850203.673,"BCHUSDT","SUPPORT"],[1798866233.699,"ETHUSDT","SUPPORT"],[1798867189.649,"BTCUSDT","SUPPORT"],[1798868230.915,"UNIUSDT","SUPPORT"],[1798868612.232,"DOGEUSDT","SUPPORT"],[1798872539.903,"UNIUSDT","SUPPORT"],[1798876250.939,"DOGEUSDT","SUPPORT"],[1798877167.089,"SOLUSDT","SUPPORT"],[1798877177.773,"FILUSDT","SUPPORT"],[1798879225.179,"SOLUSDT","SUPPORT"],[1798881448.163,"SOLUSDT","SUPPORT"],[1798882460.987,"BCHUSDT","SUPPORT"],[1798882884.904,"XRPUSDT","SUPPORT"],[1798885316.381,"BCHUSDT","SUPPORT"],[1798886168.288,"ETHUSDT","SUPPORT"],[1798889060.939,"ETHUSDT","SUPPORT"],[1798891079.144,"LINKUSDT","SUPPORT"]]
+_cursor = _report_at = 0
+
+
+async def historical_close(symbol, end):
+    import math
+    start = end - 59999
+    sources = []
+    if not core.binance_blocked():
+        sources.append(("Binance",core.BINANCE+"/fapi/v1/klines",
+                        dict(symbol=symbol,interval="1m",endTime=end,limit=1)))
+    sources.extend([
+        ("Bybit",core.BYBIT+"/v5/market/kline",
+         dict(category="linear",symbol=symbol,interval="1",start=start,end=end,limit=1)),
+        ("OKX",core.OKX+"/api/v5/market/history-candles",
+         dict(instId=symbol[:-4]+"-USDT-SWAP",bar="1m",after=end+1,limit=1))])
+    for name,url,args in sources:
+        try:
+            data = await http_get(url,args)
+            if name=="Bybit":
+                if data["retCode"]!=0 or data["result"]["symbol"]!=symbol:
+                    continue
+                data=data["result"]["list"]
+            elif name=="OKX":
+                if str(data["code"])!="0":
+                    continue
+                data=data["data"]
+            r=data[0]
+            if int(r[0])!=start or (name=="Binance" and int(r[6])!=end):
+                continue
+            if name=="OKX" and str(r[8])!="1":
+                continue
+            px=float(r[4])
+            if math.isfinite(px) and px>0:
+                return px,name
+        except (TypeError,ValueError,KeyError,IndexError,OverflowError):
+            continue
+        except Exception as exc:
+            log.warning("Historical %s unavailable: %s",name,type(exc).__name__)
+    return None
+
+
+async def check_pending():
+    import asyncio
+    global _cursor,_report_at
     if not (TRACKING_ENABLED and _init_done):
         return
-
-    rows = await _execute(
-        "SELECT id, kind, symbol, direction, price, ts, result_1h, result_4h"
-        " FROM signals WHERE result_4h IS NULL OR result_1h IS NULL"
-    )
-    if not rows:
+    now=time.time()
+    rows=await _execute("""SELECT id,kind,symbol,direction,price,ts,result_1h,result_4h
+        FROM signals WHERE (result_1h IS NULL AND ts<=? OR result_4h IS NULL AND ts<=?)
+        ORDER BY (id<=?),id LIMIT 12""",[now-CHECK_1H-60,now-CHECK_4H-60,_cursor])
+    if rows is None:
         return
-
-    now = time.time()
-    for row in rows:
-        try:
-            sig_id = int(row[0])
-            kind, symbol, direction = row[1], row[2], row[3] or ""
-            price, ts = float(row[4]), float(row[5])
-            done_1h = row[6] is not None
-        except (TypeError, ValueError, IndexError):
+    saved={}
+    missed=unknown=recovered=0
+    deadline=time.monotonic()+12
+    for ident,kind,symbol,side,price,ts,h1,h4 in rows:
+        if time.monotonic()>=deadline:
+            break
+        _cursor=int(ident)
+        ts=float(ts)
+        price=float(price)
+        if price<=0:
             continue
-
-        age = now - ts
-        if age < CHECK_1H:
-            continue
-
-        for horizon, column, done in ((CHECK_1H, "1h", done_1h), (CHECK_4H, "4h", row[7] is not None)):
-            if done or age < horizon + 60:
+        if kind=="LEVEL_WATCH" and side not in ("LONG","SHORT"):
+            hits=[(t,l) for t,s,l in _watch_events if s==symbol and abs(ts-t)<=2]
+            if len(hits)!=1:
+                unknown+=1
                 continue
-            # Use the last completed minute at the requested horizon, not today's price.
-            end_ms = int((ts + horizon) // 60) * 60000 - 1
-            rows_at_time = await http_get(
-                f"{core.BINANCE}/fapi/v1/klines",
-                {"symbol": symbol, "interval": "1m", "endTime": end_ms, "limit": 1},
-            )
-            if not isinstance(rows_at_time, list) or not rows_at_time:
+            t,level=hits[0]
+            match=await _execute("""SELECT id FROM signals WHERE kind='LEVEL_WATCH'
+                AND symbol=? AND ts BETWEEN ? AND ?""",[symbol,t-2,t+2])
+            if not match or len(match)!=1 or int(match[0][0])!=_cursor:
+                unknown+=1
                 continue
-            row_at_time = rows_at_time[-1]
-            if len(row_at_time) < 7 or int(row_at_time[6]) != end_ms:
+            side="LONG" if level=="SUPPORT" else "SHORT"
+            recovered+=1
+        for horizon,col,done in ((CHECK_4H,"4h",h4),(CHECK_1H,"1h",h1)):
+            if done is not None or now-ts<horizon+60:
                 continue
-            current = num(row_at_time[4])
-            if current <= 0 or price <= 0:
+            end=int((ts+horizon)//60)*60000-1
+            try:
+                hit=await asyncio.wait_for(historical_close(symbol,end),timeout=6)
+            except asyncio.TimeoutError:
+                hit=None
+            if not hit:
+                missed+=1
                 continue
-            move = (current - price) / price * 100
-            result = _evaluate(kind, direction, move)
-            await _execute(
-                f"UPDATE signals SET result_{column} = ?, move_{column} = ? WHERE id = ?",
-                [result, move, sig_id],
-            )
+            px,source=hit
+            move=round((px-price)/price*100,10)
+            result=_evaluate(kind,side,move)
+            updated=await _execute(f"""UPDATE signals SET result_{col}=?,move_{col}=?,direction=?
+                WHERE id=? AND result_{col} IS NULL RETURNING id""",[result,move,side,_cursor])
+            if updated:
+                saved[source]=saved.get(source,0)+1
+    if rows:
+        log.info("Tracker historical saved=%s missing=%d unknown_side=%d matched=%d",saved,missed,unknown,recovered)
+    if now>=_report_at or saved:
+        for col in ("1h","4h"):
+            counts=await _execute(f"""SELECT count(*),sum(result_{col}='WIN'),sum(result_{col}='LOSS'),
+                sum(result_{col}='FLAT'),sum(result_{col} IS NULL) FROM signals""")
+            if counts:
+                log.info("Tracker %s total=%s WIN=%s LOSS=%s FLAT=%s pending=%s",col,
+                         *[int(x or 0) for x in counts[0]])
+        _report_at=now+900
 
 
 # ============================================================
