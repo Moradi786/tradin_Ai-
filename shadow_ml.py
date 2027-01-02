@@ -120,19 +120,35 @@ def child():
 
     i, path = sys.argv[1:]
     rows = json.load(sys.stdin)
-    estimator = model(int(i))
     if rows[0][0] == "fit":
+        estimator = model(int(i))
         data = rows[1:]
-        vec = DictVectorizer(sparse=False)
+        vec = DictVectorizer(sparse=True)
         x = vec.fit_transform([features(r[:-1]) for r in data])
         estimator.fit(x, [int(r[-1]) for r in data])
         with open(path, "wb") as f:
             pickle.dump((vec, estimator), f)
+        import resource
+        print(f"ML {NAMES[int(i)]} peak child RSS={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.1f}MiB",file=sys.stderr,flush=True)
     else:
         with open(path, "rb") as f:
             vec, estimator = pickle.load(f)
         x = vec.transform([features(r) for r in rows[1:]])
         print(json.dumps(estimator.predict_proba(x)[:, 1].tolist()))
+
+
+def ram():
+    for path in ("/sys/fs/cgroup/memory.current","/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+        try:
+            with open(path) as f:
+                return f"container:{int(f.read())/1048576:.1f}MiB"
+        except (OSError,ValueError):
+            pass
+    try:
+        with open("/proc/self/statm") as f:
+            return f"parent:{int(f.read().split()[1])*os.sysconf('SC_PAGE_SIZE')/1048576:.1f}MiB"
+    except (OSError,ValueError,IndexError):
+        return "unknown"
 
 
 async def run_models(folder, n, mode, data):
@@ -142,6 +158,8 @@ async def run_models(folder, n, mode, data):
     payload = json.dumps([[mode], *data]).encode()
     predictions = []
     for i, name in enumerate(NAMES):
+        if mode=="fit":
+            log.info("ML fit before model=%s n=%s RAM=%s",name,n,ram())
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             __file__,
@@ -157,6 +175,8 @@ async def run_models(folder, n, mode, data):
             if process.returncode is None:
                 process.kill()
                 await process.wait()
+            if mode=="fit":
+                log.info("ML fit after model=%s exit=%s RAM=%s",name,process.returncode,ram())
         if process.returncode:
             raise RuntimeError(name + " worker failed")
         if mode == "predict":
@@ -166,6 +186,9 @@ async def run_models(folder, n, mode, data):
 
 async def cycle(db, src, start, folder, state):
     count = await collect(db, src, start)
+    if state.get("count") != count:
+        state["count"] = count
+        log.info("Shadow ML labels=%d target=%d remaining=%d",count,state["n"]+50,max(0,state["n"]+50-count))
     last = count // 50 * 50
     for n in range(state["n"] + 50, last + 1, 50):
         data = []
@@ -180,9 +203,11 @@ async def cycle(db, src, start, folder, state):
         if len(data) != n:
             raise ValueError("incomplete training batch")
         if len({int(r[-1]) for r in data}) < 2:
+            log.warning("ML skipped n=%d single class",n)
             state["n"] = n
             continue
         await run_models(folder, n, "fit", data)
+        del data
         old = state.get("active")
         state.update(n=n, active=n, ready=time.time())
         if old:
@@ -243,7 +268,8 @@ async def worker():
                 )
                 if time.time() > report:
                     log.info(
-                        "Shadow ML trained=%s stats=%s",
+                        "Shadow ML labels=%s next=%s trained=%s stats=%s",
+                        state.get("count"),state["n"]+50,
                         state.get("active", 0),
                         await stats(db),
                     )

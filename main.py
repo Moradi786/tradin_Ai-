@@ -559,9 +559,12 @@ def breakout_chart(symbol, direction, rows, bars, higher):
         stamp = dt.datetime.fromtimestamp(times[i]/1000,dt.timezone.utc)
         text(xs[i],1257,stamp.strftime("%d %b %H:%M" if wide else "%H:%M"),muted,22,anchor)
     text(930+extra,1257,"UTC",muted,22,"rm")
-    buf = io.BytesIO()
-    img.save(buf,format="PNG")
-    return buf.getvalue()
+    try:
+        with io.BytesIO() as buf:
+            img.save(buf,format="PNG")
+            return buf.getvalue()
+    finally:
+        img.close()
 
 
 BREAKOUT_MIN_BTC = 100
@@ -948,9 +951,12 @@ def candle_chart(symbol, direction, rows, volume, higher=None):
         d.line((808,t,825,t),color,3)
         d.line((825,t,832,center),color,2)
         label(840,center,f"{p:.8g}",color,22,"lm",True)
-    buf = io.BytesIO()
-    img.save(buf,format="PNG")
-    return buf.getvalue()
+    try:
+        with io.BytesIO() as buf:
+            img.save(buf,format="PNG")
+            return buf.getvalue()
+    finally:
+        img.close()
 
 
 async def send_chart(message_id, symbol, direction, rows, volume, four=()):
@@ -992,6 +998,8 @@ async def send_chart(message_id, symbol, direction, rows, volume, four=()):
                         log.info("Chart delivered: %s thread=%s",symbol,SIGNAL_THREAD)
     except Exception as exc:
         log.warning("Chart skipped for %s: %s",symbol,type(exc).__name__)
+    finally:
+        png = form = resp = None
 
 
 def ml_text(values):

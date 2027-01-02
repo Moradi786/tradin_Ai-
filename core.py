@@ -1432,21 +1432,38 @@ async def binance_tickers() -> dict:
 
 
 _candle_cache = {}
-_candle_locks = {}
+import weakref
+_candle_locks = weakref.WeakValueDictionary()
+_candle_count = 0
+
+def _trim_candles(now, reserve=0):
+    global _candle_count
+    while _candle_cache:
+        key = next(iter(_candle_cache))
+        ts, bars = _candle_cache[key]
+        if now-ts < 30 and _candle_count + reserve <= 12000:
+            break
+        del _candle_cache[key]
+        _candle_count -= len(bars)
 
 async def klines(symbol: str, interval: str, limit: int = 100) -> list:
     key = (symbol, interval, limit)
     lock = _candle_locks.setdefault(key, asyncio.Lock())
     async with lock:
         now = time.monotonic()
+        global _candle_count
+        _trim_candles(now)
         cached = _candle_cache.get(key)
         if cached and now - cached[0] < 30 and _usable_bars(cached[1],interval,limit):
             return [list(row) for row in cached[1]]
         rows = await _uncached_klines(symbol, interval, limit)
-        if rows:
-            if len(_candle_cache) >= 4096:
-                _candle_cache.pop(next(iter(_candle_cache)))
+        if rows and len(rows)<=12000:
+            old = _candle_cache.pop(key,None)
+            if old:
+                _candle_count -= len(old[1])
+            _trim_candles(time.monotonic(),len(rows))
             _candle_cache[key] = (time.monotonic(), [list(row) for row in rows])
+            _candle_count += len(rows)
         return rows
 
 async def gate_klines(symbol: str, interval: str, limit: int = 100) -> list:
